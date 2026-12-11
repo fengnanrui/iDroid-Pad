@@ -62,6 +62,24 @@ final class GuestFiles {
         timeZone(root);
         registry(c, root);
         prepareExtendedReturns(c, root);
+        repairWallpaper(c, root);
+    }
+
+    /** Keeps a prepared Mini root from selecting a default without an image. */
+    private static void repairWallpaper(Context c, File root) {
+        File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
+        if (!fwprep.exists()) return;
+        try {
+            Process p = new ProcessBuilder(fwprep.getPath(), "wallpaper", root.getPath())
+                    .redirectErrorStream(true)
+                    .redirectOutput(new File(root.getParentFile(), "fwprep-wallpaper.log")).start();
+            if (!p.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly();
+            else if (p.exitValue() != 0) Log.w(TAG, "fwprep wallpaper failed (files/fwprep-wallpaper.log)");
+        } catch (IOException e) {
+            Log.w(TAG, "cannot prepare the default wallpaper", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** Prepare older Mini 8 caches in place once, before starting any guest process. */

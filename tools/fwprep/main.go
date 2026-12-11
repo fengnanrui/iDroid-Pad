@@ -44,6 +44,11 @@ func main() {
 		err = cacheCmd(os.Args[2:])
 	case "registry":
 		err = registryCmd(os.Args[2:])
+	case "wallpaper":
+		if len(os.Args) != 3 {
+			usage()
+		}
+		err = repairDefaultWallpaper(os.Args[2])
 	case "data":
 		err = dataCmd(os.Args[2:])
 	case "decrypt":
@@ -75,6 +80,7 @@ func usage() {
        fwprep cache [-from SRC | -patch-only] [-ldar] [-nopauth] DIR
        fwprep registry DEVICETREE OUT.bin
        fwprep registry -root DIR [DEVICETREE]
+       fwprep wallpaper ROOT
        fwprep data -root DIR -ikernel PATH [-lockscreen]
        fwprep job -root DIR`)
 	os.Exit(2)
