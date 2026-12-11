@@ -4,12 +4,11 @@ package dev.idroid.panel;
 
 import java.io.DataInputStream;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.ArrayDeque;
 
 /**
  * The client end of ikernel's panel link (kernel/hostlink.h): frames and the panel's power
@@ -38,7 +37,7 @@ final class PanelLink {
     }
 
     private final Listener listener;
-    private final LinkedBlockingQueue<byte[]> outgoing = new LinkedBlockingQueue<>();
+    private final ArrayDeque<byte[]> outgoing = new ArrayDeque<>(); // guarded by this
     private volatile boolean running = true;
     private volatile Socket socket;
     private long touchTime;  // the time the server has for the touches that follow
@@ -86,8 +85,10 @@ final class PanelLink {
         return ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN).putInt(magic);
     }
 
-    private void send(ByteBuffer packet) {
-        if (socket != null) outgoing.offer(packet.array());
+    private synchronized void send(ByteBuffer packet) {
+        if (socket == null) return;
+        outgoing.addLast(packet.array());
+        notify();
     }
 
     private void readLoop() {
@@ -126,10 +127,13 @@ final class PanelLink {
             } catch (IOException e) {
                 // Not running yet, or gone: try again.
             } finally {
-                if (socket != null) {
+                boolean wasConnected;
+                synchronized (this) {
+                    wasConnected = socket != null;
                     socket = null;
-                    listener.onConnection(this, false);
+                    outgoing.clear();
                 }
+                if (wasConnected) listener.onConnection(this, false);
             }
             try {
                 Thread.sleep(500);
@@ -140,14 +144,24 @@ final class PanelLink {
     }
 
     private void writeLoop() {
+        byte[] batch = new byte[4096];
         while (running) {
             try {
-                byte[] packet = outgoing.take();
-                Socket s = socket;
-                if (s == null) continue;
-                OutputStream out = s.getOutputStream();
-                out.write(packet);
-                out.flush();
+                Socket connection;
+                int length = 0;
+                synchronized (this) {
+                    while (running && outgoing.isEmpty()) wait();
+                    if (!running) return;
+                    connection = socket;
+                    // Android batches historical samples. Send what is already queued
+                    // as one write without waiting for more samples.
+                    for (byte[] next; (next = outgoing.peekFirst()) != null && next.length <= batch.length - length;) {
+                        outgoing.removeFirst();
+                        System.arraycopy(next, 0, batch, length, next.length);
+                        length += next.length;
+                    }
+                }
+                connection.getOutputStream().write(batch, 0, length);
             } catch (InterruptedException e) {
                 return;
             } catch (IOException e) {
