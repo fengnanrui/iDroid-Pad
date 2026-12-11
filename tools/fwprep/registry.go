@@ -460,7 +460,7 @@ func buildRegistry(dt *dtNode) *regNode {
 		children: services}
 	return &regNode{name: "Root", class: "IORegistryEntry", chain: []string{"IORegistryEntry", "OSObject"}, planes: 3,
 		id: 0x100000100 - 1, props: vDict{{"IOKitBuildVersion", vStr("Darwin Kernel Version 27.2.0")},
-			{"OSKernelCPUType", vU32(0x0100000C)}, {"OSKernelCPUSubtype", vU32(2)},
+			{"OSKernelCPUType", vU32(0x0100000C)}, {"OSKernelCPUSubtype", vU32(12)},
 			{"IORegistryPlanes", vDict{{"IOService", vStr("IOService")}, {"IODeviceTree", vStr("IODeviceTree")}}}},
 		children: []*regNode{platform, tree}}
 }
@@ -589,7 +589,7 @@ func makeRegistry(devicetree, out string) error {
 
 // Bump whenever what buildRegistry makes changes: a root made before is made again at its
 // next boot (refreshRegistry).
-const registryVersion = "4\n"
+const registryVersion = "5\n"
 
 // Where a root keeps its registry, the stamp of the version that made it, and the device
 // tree it was made from.

@@ -198,7 +198,7 @@ int main(void) {
     int32_t ctype = 0, csub = 0;
     int ok = (ct && CFGetTypeID(ct) == CFNumberGetTypeID() && CFNumberGetValue(ct, kCFNumberSInt32Type, &ctype) &&
               cs && CFGetTypeID(cs) == CFNumberGetTypeID() && CFNumberGetValue(cs, kCFNumberSInt32Type, &csub) &&
-              ctype == 0x0100000C && csub == 2);
+              ctype == 0x0100000C && csub == 12);
     printf("iokit root cpu: type=%#x sub=%d -> %s\n", ctype, csub, ok ? "ok" : "FAIL");
     if (ct) CFRelease(ct);
     if (cs) CFRelease(cs);
@@ -631,6 +631,21 @@ int main(void) {
       ok = 0;
     }
     printf("pipe2+dup3: %s\n", ok ? "ok" : "FAIL");
+    bad += !ok;
+  }
+
+  // 15. LaunchServices uses this CPU-slice query to validate native apps.
+  {
+    uint32_t arch[2] = {0x0100000C, 0x8000000C};
+    int32_t grade = 0;
+    size_t n = sizeof grade;
+    int ok = sysctlbyname("kern.grade_cputype", &grade, &n, arch, sizeof arch) == 0 &&
+             n == sizeof grade && grade > 0;
+    arch[0] = 0x01000007;  // x86_64 is not executable here.
+    n = sizeof grade;
+    if (sysctlbyname("kern.grade_cputype", &grade, &n, arch, sizeof arch) != 0 || grade != 0)
+      ok = 0;
+    printf("Mach-O executable architecture: %s\n", ok ? "ok" : "FAIL");
     bad += !ok;
   }
 

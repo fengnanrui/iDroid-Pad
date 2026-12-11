@@ -2,6 +2,8 @@
 
 #include "mig.h"
 
+#include "darwin.h"
+
 #include <cstdio>
 #include <fcntl.h>
 #include <sys/sysinfo.h>
@@ -176,7 +178,7 @@ uint32_t host_info(int32_t flavor, int32_t* out, uint32_t cap) {
   switch (flavor) {
     case 1: {  // HOST_BASIC_INFO
       int32_t v[12] = {ncpu(), ncpu(), static_cast<int32_t>(memsize() > 0x80000000ull ? 0x80000000u : memsize()),
-                       0x0100000C, 2, 0, ncpu(), ncpu(), ncpu(), ncpu(), 0, 0};
+                       darwin::kGuestCpuType, darwin::kGuestCpuSubtype, 0, ncpu(), ncpu(), ncpu(), ncpu(), 0, 0};
       uint64_t mm = memsize();
       memcpy(&v[10], &mm, 8);
       uint32_t n = cap < 12 ? cap : 12;
@@ -199,8 +201,8 @@ uint32_t host_info(int32_t flavor, int32_t* out, uint32_t cap) {
       return 1;
     }
     case 12: {  // HOST_PREFERRED_USER_ARCH
-      out[0] = 0x0100000C;
-      out[1] = 2;
+      out[0] = darwin::kGuestCpuType;
+      out[1] = darwin::kGuestCpuSubtype;
       return 2;
     }
     default: {

@@ -7,6 +7,11 @@
 
 namespace idroid::darwin {
 
+// Mach-O CPU identity from mach/machine.h in the iPhoneOS 27.2 SDK.
+// The J510AP guest uses the ARM64e.x1 system binaries and shared cache.
+inline constexpr int kGuestCpuType = 0x0100000C;
+inline constexpr int kGuestCpuSubtype = 12;
+
 // errno (Darwin values; suffixed to avoid the host's macros).
 enum : int {
   EPERM_ = 1, ENOENT_ = 2, ESRCH_ = 3, EINTR_ = 4, EIO_ = 5, EBADF_ = 9, ECHILD_ = 10,

@@ -126,8 +126,8 @@ const Entry kEntries[] = {
     {"hw.physicalcpu_max", {0}, [] { return i32(ncpu()); }},
     {"hw.logicalcpu", {0}, [] { return i32(ncpu()); }},
     {"hw.logicalcpu_max", {0}, [] { return i32(ncpu()); }},
-    {"hw.cputype", {0}, [] { return i32(0x0100000C); }},
-    {"hw.cpusubtype", {0}, [] { return i32(2); }},
+    {"hw.cputype", {0}, [] { return i32(darwin::kGuestCpuType); }},
+    {"hw.cpusubtype", {0}, [] { return i32(darwin::kGuestCpuSubtype); }},
     {"hw.cpu64bit_capable", {0}, [] { return i32(1); }},
     {"hw.cpufamily", {0}, [] { return i32(static_cast<int32_t>(0xda33d83du)); }},
     {"hw.cpusubfamily", {0}, [] { return i32(2); }},
@@ -221,6 +221,8 @@ struct Dyn { char name[96]; uint8_t val[256]; uint32_t len; bool set; };
 constexpr int kDynBase = 0x2000;  // OIDs {kDynBase + index} for these
 constexpr int kResolve4Oid = 0x1fff;  // net.idroid.resolve4 (bypassing g_dyn)
 constexpr char kResolve4Name[] = "net.idroid.resolve4";
+constexpr int kGradeCpuTypeOid = 0x1ffe;
+constexpr char kGradeCpuTypeName[] = "kern.grade_cputype";
 Dyn g_dyn[64];
 int g_ndyn;
 
@@ -263,6 +265,36 @@ bool copy_out(uint64_t dst, const void* src, size_t n) {
   iovec local{const_cast<void*>(src), n}, remote{reinterpret_cast<void*>(dst), n};
   auto write = [&] { return process_vm_writev(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n); };
   return write() || (memobj::prepare_write(dst, n) && write());
+}
+
+// dyld's executable-slice probe takes the Mach-O CPU tuple as input and
+// reads back a preference. A grade of zero means there is no usable slice.
+Sys grade_cpu_type(const uint64_t* a) {
+  uint32_t arch[2];
+  if (a[5] < sizeof arch) return Sys::fail(d::EINVAL_);
+  if (!copy_in(arch, a[4], sizeof arch)) return Sys::fail(d::EFAULT_);
+  int32_t grade = 0;
+  if (arch[0] == d::kGuestCpuType) {
+    constexpr uint32_t kMachSubtypeMask = 0x00ffffffu;
+    constexpr uint32_t kVersionedAuthV0 = 0x80000000u;
+    const uint32_t subtype = arch[1] & kMachSubtypeMask;
+    const uint32_t features = arch[1] & ~kMachSubtypeMask;
+    if (subtype == 0) grade = 9;       // Generic ARM64
+    else if (subtype == 1) grade = 10; // ARM64 v8
+    else if (features == kVersionedAuthV0) {
+      if (subtype == 2) grade = 12;   // ARM64e
+      else if (subtype == d::kGuestCpuSubtype) grade = 13;
+    }
+  }
+  if (!a[3]) return a[2] ? Sys::fail(d::EFAULT_) : Sys::ok();
+  uint64_t capacity;
+  if (!copy_in(&capacity, a[3], sizeof capacity)) return Sys::fail(d::EFAULT_);
+  uint64_t length = sizeof grade;
+  if (a[2]) {
+    if (capacity < length) return Sys::fail(d::ENOMEM_);
+    if (!copy_out(a[2], &grade, sizeof grade)) return Sys::fail(d::EFAULT_);
+  }
+  return copy_out(a[3], &length, sizeof length) ? Sys::ok() : Sys::fail(d::EFAULT_);
 }
 
 Sys kern_proc_pid(int32_t pid, uint64_t oldp, uint64_t oldlenp) {
@@ -313,8 +345,10 @@ Sys sysctl(Ctx&, const uint64_t* a) {
     const char* nm = reinterpret_cast<const char*>(a[4]);
     size_t nl = a[5];
     while (nl && nm[nl - 1] == 0) --nl;
-    if (nl == sizeof(kResolve4Name) - 1 && !memcmp(nm, kResolve4Name, nl)) {
-      int oid = kResolve4Oid;
+    const bool resolve = nl == sizeof(kResolve4Name) - 1 && !memcmp(nm, kResolve4Name, nl);
+    const bool grade = nl == sizeof(kGradeCpuTypeName) - 1 && !memcmp(nm, kGradeCpuTypeName, nl);
+    if (resolve || grade) {
+      int oid = resolve ? kResolve4Oid : kGradeCpuTypeOid;
       memcpy(reinterpret_cast<void*>(a[2]), &oid, 4);
       uint64_t l = 4;
       memcpy(reinterpret_cast<void*>(a[3]), &l, 8);
@@ -353,6 +387,7 @@ Sys sysctl(Ctx&, const uint64_t* a) {
     return Sys::ok();
   }
   if (n == 1 && name[0] == kResolve4Oid) return resolve4(a);
+  if (n == 1 && name[0] == kGradeCpuTypeOid) return grade_cpu_type(a);
   if (n == 1 && name[0] >= kDynBase && name[0] < kDynBase + g_ndyn) {
     Dyn& dv = g_dyn[name[0] - kDynBase];
     if (a[4]) {
@@ -385,6 +420,7 @@ Sys sysctlbyname(Ctx&, const uint64_t* a) {
   if (!g_boottime.sec) g_boottime.sec = time(nullptr) - 60;
   const char* nm = reinterpret_cast<const char*>(a[0]);
   if (a[1] == sizeof(kResolve4Name) - 1 && !memcmp(nm, kResolve4Name, a[1])) return resolve4(a);
+  if (a[1] == sizeof(kGradeCpuTypeName) - 1 && !memcmp(nm, kGradeCpuTypeName, a[1])) return grade_cpu_type(a);
   const Entry* e = by_name(nm, a[1]);
   if (!e) {
     Dyn* dv = dyn_find(nm, a[1]);
