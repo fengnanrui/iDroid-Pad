@@ -49,6 +49,22 @@ func TestPlainPauth(t *testing.T) {
 	}
 }
 
+func TestPlainX1Return(t *testing.T) {
+	for _, tc := range []struct{ input, want uint32 }{
+		{0xdac1a7fe, insnNop}, // PACIBSPPC
+		{0xdac1bffe, insnNop}, // AUTIB171615
+		{0xdac1913e, insnNop}, // AUTIASPPCR X9
+		{0x552002df, insnRet}, // RETABSPPC
+		{0xd65f0fe9, insnRet}, // RETABSPPCR X9
+		{0x9b6b2549, 0},       // MADDPT is handled by the interpreter
+		{0xd4200000, 0},       // BRK must be preserved
+	} {
+		if got := plainX1Return(tc.input); got != tc.want {
+			t.Errorf("instruction %#x: got %#x, want %#x", tc.input, got, tc.want)
+		}
+	}
+}
+
 // One image in an executable mapping, named name (LC_ID_DYLIB): a retab and a pacia in its
 // __text, data that looks like a pacia in its __const.
 func pauthImage(name string) ([]byte, mapping) {

@@ -132,7 +132,7 @@ func install(args []string) error {
 	}
 
 	// What scripts/demo.sh marks a root it installed with.
-	for _, f := range []string{".system-volume", "private/var/.data-volume"} {
+	for _, f := range []string{".system-volume", "private/var/.data-volume", ".plain-x1-returns-v1"} {
 		if err := os.WriteFile(filepath.Join(*root, f), nil, 0o644); err != nil {
 			return err
 		}

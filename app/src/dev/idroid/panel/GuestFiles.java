@@ -61,6 +61,34 @@ final class GuestFiles {
         stageCamera(c, root);
         timeZone(root);
         registry(c, root);
+        prepareExtendedReturns(c, root);
+    }
+
+    /** Prepare older Mini 8 caches in place once, before starting any guest process. */
+    private static void prepareExtendedReturns(Context c, File root) {
+        File marker = new File(root, ".plain-x1-returns-v1");
+        if (marker.isFile()) return;
+        File cache = new File(root, "private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld");
+        if (!new File(cache, "dyld_shared_cache_arm64e_x1").isFile()) return;
+        try {
+            Process p = new ProcessBuilder(c.getApplicationInfo().nativeLibraryDir + "/libfwprep.so",
+                    "cache", "-patch-only", cache.getPath())
+                    .redirectErrorStream(true)
+                    .redirectOutput(new File(root.getParentFile(), "fwprep-cache.log")).start();
+            if (!p.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                p.waitFor();
+                Log.w(TAG, "Mini 8 cache update timed out");
+            } else if (p.exitValue() == 0) {
+                marker.createNewFile();
+            } else {
+                Log.w(TAG, "Mini 8 cache update failed. See files/fwprep-cache.log");
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "Cannot update the Mini 8 cache", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**

@@ -195,6 +195,9 @@ func plainLdapr(w uint32) uint32 {
 
 // plainPauth is w's plain form, or 0 where w is none of the rewritten ones.
 func plainPauth(w uint32) uint32 {
+	if p := plainX1Return(w); p != 0 {
+		return p
+	}
 	switch {
 	case w == insnRetaa || w == insnRetab:
 		return insnRet
@@ -219,6 +222,20 @@ func plainPauth(w uint32) uint32 {
 		case off >= -256:
 			return ldurUnscaled | uint32(off)&0x1FF<<12 | rn<<5 | rt
 		}
+	}
+	return 0
+}
+
+// The ARM64e.x1 returns use the same unsigned addresses as the other guest
+// instructions. The interpreter handles these outside prepared code sections.
+func plainX1Return(w uint32) uint32 {
+	auth := w &^ 0x400
+	switch {
+	case auth == 0xdac1a3fe, auth == 0xdac183fe, auth == 0xdac18bfe, auth == 0xdac1bbfe,
+		auth&0xfffffc1f == 0xdac1901e, w&0xffc0001f == 0xf380001f:
+		return insnNop
+	case w&0xffc0001f == 0x5500001f, auth&0xffffffe0 == 0xd65f0be0:
+		return insnRet
 	}
 	return 0
 }
@@ -285,7 +302,12 @@ func rewriteCode(b []byte, m mapping, o Options) int {
 				from := m.foff + addr - m.addr
 				for off := from; off+4 <= from+ssize; off += 4 {
 					w := le.Uint32(b[off:])
-					p := plainPauth(w)
+					var p uint32
+					if o.x1Only {
+						p = plainX1Return(w)
+					} else {
+						p = plainPauth(w)
+					}
 					if p == 0 && o.NoPauth && w&xpacdMask == xpaci {
 						p = insnNop
 					}
@@ -359,6 +381,7 @@ func applyCodePatches(b []byte) (int, error) {
 type Options struct {
 	Ldar    bool // LDAPR to LDAR: for a host without RCpc
 	NoPauth bool // XPACI to NOP, the stubs' BRAA to BR: for a host without PAuth
+	x1Only  bool // update an already prepared cache without touching rebases
 }
 
 // HostOptions are the options for the machine fwprep runs on (the phone, when the app
@@ -501,6 +524,11 @@ func patchCache(dir string) error {
 		if err := mapFile(p, func(b []byte) error {
 			if !strings.HasPrefix(string(b[:7]), "dyld_v1") {
 				return nil
+			}
+			for _, m := range plainMappings(b) {
+				if m.initp&4 != 0 {
+					rewriteCode(b, m, Options{x1Only: true})
+				}
 			}
 			_, err := applyCodePatches(b)
 			return err
