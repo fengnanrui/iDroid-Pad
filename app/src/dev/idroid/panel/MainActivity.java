@@ -108,9 +108,9 @@ public final class MainActivity extends Activity {
      * that became it came down (PanelView.takenEdge). From the right edge it is Home, as on
      * Android 14; from the left edge it is nothing on iOS, as before (the middle of that edge is
      * iOS's own, PanelView.updateGestureExclusion). With no such touch it is the button's, so
-     * Home, unless Android navigates by gestures: then there is no button, the gesture was one the
-     * panel did not see, and its edge is not known, so nothing is done rather than a Home that a
-     * swipe from the left did not ask for.
+     * Home, where Android has a back button: where it navigates by gestures, or does not say how,
+     * the gesture was one the panel did not see (begun over a system bar, say) and its edge is
+     * not known, so nothing is done rather than a Home that a swipe from the left did not ask for.
      */
     private void backUnseen() {
         if (!panel.showsIos()) {
@@ -118,14 +118,20 @@ public final class MainActivity extends Activity {
             return;
         }
         int edge = panel.takenEdge();
-        if (edge == PanelView.EDGE_RIGHT || (edge == PanelView.EDGE_NONE && !gestureNavigation())) backWithoutGesture();
+        if (edge == PanelView.EDGE_RIGHT || (edge == PanelView.EDGE_NONE && hasBackButton())) backWithoutGesture();
     }
 
-    /** Whether Android navigates by gestures (no back button): the system's own setting, 2 for gestures. */
-    private static boolean gestureNavigation() {
-        android.content.res.Resources r = android.content.res.Resources.getSystem();
-        int id = r.getIdentifier("config_navBarInteractionMode", "integer", "android");
-        return id != 0 && r.getInteger(id) == 2;
+    /**
+     * Whether Android is known to have a back button. Before Android 10 it always has. From
+     * then on the system's own setting says (config_navBarInteractionMode: 2 is gestures, no
+     * button), read through this activity's resources: the navigation mode is an overlay of the
+     * framework's, which Resources.getSystem() does not have applied. A system that does not
+     * say is not known to have one.
+     */
+    private boolean hasBackButton() {
+        if (Build.VERSION.SDK_INT < 29) return true;
+        int id = getResources().getIdentifier("config_navBarInteractionMode", "integer", "android");
+        return id != 0 && getResources().getInteger(id) != 2;
     }
 
     /**

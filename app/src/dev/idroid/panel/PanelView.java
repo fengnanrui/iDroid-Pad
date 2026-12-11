@@ -206,8 +206,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
      * Excludes the middle 200 dp of the left edge (Android's per-edge cap) from system Back
      * gestures while iOS is showing, and clears exclusions while iOS is unavailable so Android
      * Back still exits the task during boot, sleep, or disconnect. The right edge is left to
-     * Android along its whole length: iOS has no gesture there, and a back from it is iOS's Home
-     * (MainActivity), which a strip of the edge that did nothing would make hard to find.
+     * Android along its whole length: a back from it is iOS's Home (MainActivity), which a strip
+     * of the edge where it did nothing would make hard to find. That costs the few swipes iOS
+     * apps take from the right edge (Safari's forward): they reached iOS in that strip alone
+     * before, and reach it nowhere on the edge now.
      */
     @android.annotation.TargetApi(29)
     private void updateGestureExclusion(int width, int height) {
