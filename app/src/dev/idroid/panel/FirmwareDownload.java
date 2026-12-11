@@ -33,19 +33,18 @@ import java.util.zip.Inflater;
 final class FirmwareDownload {
     private static final String TAG = "iDroid";
 
-    /** The firmware iDroid runs (README): one build, for one phone. */
-    static final String VERSION = "27.2.1", BUILD = "24B156", DEVICE = "iPhone14,7", DEVICE_NAME = "iPhone 14";
-    static final String URL_IPSW = "https://updates.cdn-apple.com/2026FallFCS/c88fcdd7-5c0b-4f57-81f3-42fc081327fc/"
-            + "iPhone14,7_27.2.1_24B156_Restore.ipsw";
-    private static final long IPSW_SIZE = 11435790353L;
+    /** The firmware iDroid runs (README): one build, for one iPad model. */
+    static final String VERSION = "27.2.1", BUILD = "24B156", DEVICE = "iPad14,1", DEVICE_NAME = "iPad mini 6 Wi-Fi";
+    static final String URL_IPSW = "https://updates.cdn-apple.com/2026FallFCS/3817acb0-03ca-45b0-9e74-e37622c5d7a6/iPad_Fall_2021_27.2.1_24B156_Restore.ipsw";
+    private static final long IPSW_SIZE = 11076975641L;
     /**
      * The members, with their sizes in the archive (a check, and the total before the archive is read).
      * fwprep's install.go has them too, and the IPSW's size, for an IPSW on the phone.
      */
-    static final String SYSTEM = "141-10327-223.dmg.aea", CRYPTEX = "141-09773-235.dmg.aea",
-            DEVICE_TREE = "Firmware/all_flash/DeviceTree.d27ap.im4p";
+    static final String SYSTEM = "141-10472-224.dmg.aea", CRYPTEX = "141-09336-234.dmg.aea",
+            DEVICE_TREE = "Firmware/all_flash/DeviceTree.j310ap.im4p";
     private static final String[] MEMBERS = {DEVICE_TREE, CRYPTEX, SYSTEM};
-    private static final long[] SIZES = {51588L, 2415919104L, 8388608000L};
+    private static final long[] SIZES = {40094L, 2415919104L, 8053063680L};
     static final long TOTAL = SIZES[0] + SIZES[1] + SIZES[2];
 
     enum Phase { IDLE, CONNECTING, DOWNLOADING, WAITING, VERIFYING, PAUSED, DONE, FAILED }

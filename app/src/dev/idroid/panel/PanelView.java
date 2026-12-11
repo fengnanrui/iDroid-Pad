@@ -45,9 +45,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * keeps moving) the Home Screen is there.
  */
 final class PanelView extends SurfaceView implements SurfaceHolder.Callback, PanelLink.Listener {
-    /** The panel's shape until the first frame says otherwise (iPhone14,7). */
+    /** The panel's shape until the first frame says otherwise (iPad14,1). */
     private volatile int requestedHz;
-    private static final float DEFAULT_ASPECT = 1170f / 2532f;
+    private static final float DEFAULT_ASPECT = 1488f / 2266f;
     private static final int MAX_FINGERS = 5;
     /** How near the top or bottom edge, in mm of this screen's glass, a finger comes down to be taken for one coming in over it. */
     private static final float RIM_MM = 5f;

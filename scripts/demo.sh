@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# The demo: the Android app (dev.idroid.panel) runs iOS itself. It carries ikernel; the
+# The demo: the Android app (dev.idroid.minilab) runs iOS itself. It carries ikernel; the
 # firmware lives in its data directory; opening the app boots launchd (up to SpringBoard)
 # and shows the phone's screen.
 #   scripts/demo.sh           # install the app, the firmware (first time), and open it
@@ -46,7 +46,7 @@ if ! dsh "[ -e $D/root/private/var/.data-volume ]"; then
 fi
 scripts/build-fwprep.sh host
 rm -rf build/registry  # the registry, its version and the device tree, as the app keeps them
-build/host/fwprep registry -root build/registry work/fw/dt/d27ap.dtree
+build/host/fwprep registry -root build/registry work/fw/dt/j310ap.dtree
 R=build/registry/System/Library/Caches/idroid
 dsh "mkdir -p $D/root/System/Library/Caches/idroid"
 for f in registry.bin registry.version DeviceTree; do dpush "$R/$f" "$D/root/System/Library/Caches/idroid/$f"; done
@@ -55,6 +55,6 @@ scripts/install-audio.sh
 # What the app's first-run guide would have the user do is done (the limit above, the
 # firmware): the app boots without it.
 dsh "touch $D/setup-by-script"
-adb shell am start -n $PKG/.MainActivity >/dev/null
+adb shell am start -n $PKG/dev.idroid.panel.MainActivity >/dev/null
 echo "The app is open and iOS is booting in it, up to the Home Screen (there is no lock screen)."
 echo "Log: adb shell run-as $PKG cat files/ikernel.log"

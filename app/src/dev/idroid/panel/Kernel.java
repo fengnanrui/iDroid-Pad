@@ -48,7 +48,6 @@ final class Kernel {
         cmd.add(ikernel);
         cmd.add("--root");
         cmd.add(new File(home, "root").getPath());
-        if (!GuestFiles.upgradeV02(c, new File(home, "root"))) return State.FAILED;
         cmd.add("--battery-socket");
         cmd.add(BatteryLink.socketPath(c).getPath());
         GuestFiles.install(c, new File(home, "root"));  // the speaker's driver, the app installer, an 8-bit framebuffer

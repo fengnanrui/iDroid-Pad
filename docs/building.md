@@ -1,5 +1,7 @@
 # Building & Staging
 
+The default firmware in this fork is iPadOS 27.2.1 (24B156) for iPad mini 6 Wi-Fi (iPad14,1). The Wi-Fi product name selects the guest firmware. Android can download over either Wi-Fi or mobile data. When updating an existing Mini installation, use a same-signer APK and retain its app data. See [the tablet notes](tablet/OPD2515.md) for the tested GPU inputs.
+
 How to build iDroid from source, package the Android APK, deploy from a computer with
 `scripts/demo.sh`, and organize host-side firmware files under `work/`.
 
@@ -70,7 +72,7 @@ What `scripts/demo.sh` does:
   build is debuggable, so `run-as` can write there): copies the System volume from
   `/data/local/tmp/idroid/root` and creates a fresh Data volume from
   `work/rootfs/private/var`.
-- On every run, regenerates the IOKit registry from `work/fw/dt/d27ap.dtree` and brings Data
+- On every run, regenerates the IOKit registry from `work/fw/dt/j310ap.dtree` and brings Data
   volume preparation (`fwprep data`) up to date.
 - Lifts Android's child-process ("phantom process") limit with `device_config` (this is a
   device-wide setting and persists).
@@ -85,14 +87,14 @@ Marker files in the app's `files/` directory (useful during development):
 
 ## Host-side firmware files (`work/`)
 
-Some host scripts expect the firmware (`iOS 27.2.1` / `24B156` for `iPhone14,7`) under the
+Some host scripts expect the firmware (`iOS 27.2.1` / `24B156` for `iPad14,1`) under the
 git-ignored `work/` directory:
 
 | Path | What | Used by |
 | --- | --- | --- |
-| `work/fw/24B156-iPhone14,7/…/dyld_shared_cache_arm64e*` | The shared cache as shipped in the IPSW | `scripts/sym.sh` |
+| `work/fw/24B156-iPad14,1/…/dyld_shared_cache_arm64e*` | The shared cache as shipped in the IPSW | `scripts/sym.sh` |
 | `work/cache/24B156/` | The prepared shared cache: `build/host/fwprep cache -from CACHE_DIR work/cache/24B156` (build host `fwprep` via `scripts/build-fwprep.sh host`) | `fwprep cache -patch-only` |
-| `work/fw/dt/d27ap.dtree` | The phone's device tree | `scripts/boot.sh`, `scripts/demo.sh` |
+| `work/fw/dt/j310ap.dtree` | The phone's device tree | `scripts/boot.sh`, `scripts/demo.sh` |
 | `work/rootfs/` | The unpacked root filesystem | `scripts/demo.sh` (when staging a root) |
 
 ### Inspecting IPSW images with `fwprep`

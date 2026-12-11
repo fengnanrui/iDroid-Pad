@@ -25,7 +25,7 @@ if [ -z "$VERSION_CODE" ]; then
 fi
 rm -rf "$O" && mkdir -p "$O/classes" "$O/dex" "$O/gen"
 "$BT/aapt2" compile --dir app/res -o "$O/res.zip"
-"$BT/aapt2" link --debug-mode --rename-manifest-package dev.idroid.tablet -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
+"$BT/aapt2" link --debug-mode --rename-manifest-package dev.idroid.minilab -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
   --version-code "${VERSION_CODE:-3}" --version-name "${VERSION_NAME:-0.3}" "$O/res.zip"
 scripts/build-pad-camera.sh
 mkdir -p "$O/assets/camera"

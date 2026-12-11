@@ -23,7 +23,7 @@ func tinyTree() []byte {
 func TestRefreshRegistry(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, registryDir)
-	tree := filepath.Join(t.TempDir(), "DeviceTree.d27ap.im4p")
+	tree := filepath.Join(t.TempDir(), "DeviceTree.j310ap.im4p")
 	if err := os.WriteFile(tree, tinyTree(), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestRefreshRegistry(t *testing.T) {
 func TestRefreshWithTruncatedRetainedTree(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, registryDir)
-	tree := filepath.Join(t.TempDir(), "DeviceTree.d27ap.im4p")
+	tree := filepath.Join(t.TempDir(), "DeviceTree.j310ap.im4p")
 	original := tinyTree()
 	if err := os.WriteFile(tree, original, 0o644); err != nil {
 		t.Fatal(err)

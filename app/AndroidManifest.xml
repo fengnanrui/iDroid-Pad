@@ -27,7 +27,7 @@
             android:name=".MainActivity"
             android:launchMode="singleTop"
             android:exported="true"
-            android:screenOrientation="portrait"
+            android:screenOrientation="fullUser"
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -36,14 +36,14 @@
             <!-- A long press on the app's icon: the settings. -->
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
-        <activity android:name=".CaptureActivity" android:screenOrientation="portrait" android:exported="false"
+        <activity android:name=".CaptureActivity" android:screenOrientation="fullUser" android:exported="false"
             android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity
             android:name=".PickIpaActivity"
             android:exported="true"
             android:label="@string/pick_ipa"
             android:theme="@android:style/Theme.Material.NoActionBar"
-            android:taskAffinity="dev.idroid.tablet.install"
+            android:taskAffinity="dev.idroid.minilab.install"
             android:excludeFromRecents="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -57,17 +57,17 @@
             android:exported="false"
             android:label="@string/settings_title"
             android:theme="@android:style/Theme.Material.NoActionBar"
-            android:taskAffinity="dev.idroid.panel.settings"
-            android:screenOrientation="portrait" />
+            android:taskAffinity="dev.idroid.minilab.settings"
+            android:screenOrientation="fullUser" />
         <activity
             android:name=".SetupActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Material.NoActionBar"
-            android:screenOrientation="portrait" />
+            android:screenOrientation="fullUser" />
         <!-- The logs' archives, to the app they are shared with (LogShare). -->
         <provider
             android:name=".LogProvider"
-            android:authorities="dev.idroid.tablet.logs"
+            android:authorities="dev.idroid.minilab.logs"
             android:exported="false"
             android:grantUriPermissions="true" />
         <service

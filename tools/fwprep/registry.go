@@ -216,7 +216,7 @@ var added = map[string][]kv{
 	"chosen": {
 		// iBoot writes the panel's UI scale here (3: @3x, 390 x 844 points on this panel);
 		// MobileGestalt's main-screen-scale and with it every UIKit size come from it.
-		{"display-scale", vData(u32(3))},
+		{"display-scale", vData(u32(2))},
 		// The fuse state iBoot reports. The template has zeros; this is a production-fused
 		// device that has been demoted (certificate production/secure, effective AP
 		// production status 0). It is the closest real state to this environment, where
@@ -446,11 +446,11 @@ func buildRegistry(dt *dtNode) *regNode {
 			props: vDict{{"IOClass", vStr("IOMobileFramebufferShim")}, {"IOProviderClass", vStr("AppleARMIODevice")},
 				{"IOUserClientClass", vStr("IOMobileFramebufferUserClient")}, {"IOMFBDisplayExternal", vBool(false)}}})
 	}
-	platform := &regNode{name: "D27AP", class: "AppleARMPE",
+	platform := &regNode{name: "J310AP", class: "AppleARMPE",
 		chain: []string{"AppleARMPE", "IOPlatformExpert", "IOService", "IORegistryEntry", "OSObject"}, planes: 1, id: id.take(),
 		props: vDict{{"IOPlatformSerialNumber", vStr("F2LXJ0NN0D27")},
 			{"IOPlatformUUID", vStr("6B0E3C9A-1D27-4F2A-9C11-D27A00000001")},
-			{"model", vData("iPhone14,7\x00")}, {"compatible", vData("D27AP\x00iPhone14,7\x00AppleARM\x00")},
+			{"model", vData("iPad14,1\x00")}, {"compatible", vData("J310AP\x00iPad14,1\x00AppleARM\x00")},
 			{"IOPolledInterface", vStr("")}},
 		children: services}
 	return &regNode{name: "Root", class: "IORegistryEntry", chain: []string{"IORegistryEntry", "OSObject"}, planes: 3,

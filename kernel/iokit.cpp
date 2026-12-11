@@ -41,7 +41,7 @@ void init_panel_power() {
   g_panel_on = new (shm::alloc(sizeof(*g_panel_on))) std::atomic<bool>(true);
 }
 
-static uint32_t panel_width = 1170, panel_height = 2532;
+static uint32_t panel_width = 1488, panel_height = 2266;
 void set_panel_size(uint32_t width, uint32_t height) {
   panel_width = width;
   panel_height = height;
@@ -76,8 +76,8 @@ constexpr int32_t kIOReturnNoMemory = static_cast<int32_t>(0xe00002bd);
 constexpr int32_t kIOReturnNoSpace = static_cast<int32_t>(0xe00002db);
 constexpr uint32_t kWrappedKeyMagic = 0x574b4449;  // 'IDKW': AppleKeyStore wrapped keys
 
-// The built-in panel the framebuffer service reports (iPhone14,7).
-constexpr uint32_t kPanelPpi = 460;
+// The built-in panel the framebuffer service reports (iPad14,1).
+constexpr uint32_t kPanelPpi = 326;
 
 // ---- values (OSObject trees) ---------------------------------------------------------------
 
@@ -2014,7 +2014,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           inband_out = static_cast<uint32_t>(so.size());
         }
       } else if (cls == "IOMobileFramebufferShim") {
-        // The panel of iPhone14,7: 1170 x 2532 at 460 ppi. Everything else answers
+        // The panel of iPad14,1: 1488 x 2266 at 326 ppi. Everything else answers
         // success with zeros.
         if (selector == 8 && scalar_out >= 2) {  // GetDisplaySize
           oscal[0] = panel_width;
