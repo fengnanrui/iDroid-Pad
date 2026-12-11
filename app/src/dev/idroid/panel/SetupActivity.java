@@ -94,7 +94,8 @@ public final class SetupActivity extends Activity {
         setContentView(root);
 
         if (saved != null) step = Step.valueOf(saved.getString("step", Step.WELCOME.name()));
-        else if (DownloadService.running()) step = Step.FIRMWARE;
+        else if (DownloadService.running() || (Kernel.hasFirmware(this) && !FirmwareInstall.ready(this)))
+            step = Step.FIRMWARE;
         else if (Kernel.hasFirmware(this) && Setup.phantom(this) == Setup.Phantom.ON) step = Step.BACKGROUND;
         UpdateCheck.onLaunch(this);  // a newer release on GitHub: offered in a dialog
     }
@@ -322,7 +323,7 @@ public final class SetupActivity extends Activity {
     /** What the firmware step looks like, other than its numbers: rebuilt when this changes. */
     private String firmwareShape() {
         FirmwareDownload.Status s = FirmwareDownload.status;
-        return Kernel.hasFirmware(this) + "/" + FirmwareDownload.downloaded(this) + "/" + DownloadService.running()
+        return FirmwareInstall.ready(this) + "/" + FirmwareDownload.downloaded(this) + "/" + DownloadService.running()
                 + "/" + (s.phase == FirmwareDownload.Phase.FAILED) + "/" + DownloadService.installing()
                 + "/" + FirmwareInstall.status.phase + "/" + DownloadService.localRunning()
                 + "/" + (FirmwareDownload.have(this) == 0);
@@ -335,6 +336,7 @@ public final class SetupActivity extends Activity {
         switch (step) {
             case "system": return c.getString(R.string.install_system);
             case "cryptex": return c.getString(R.string.install_cryptex);
+            case "exclave": return c.getString(R.string.install_exclave);
             case "cache": return c.getString(R.string.install_cache);
             case "registry": return c.getString(R.string.install_registry);
             default: return c.getString(R.string.install_data);
@@ -344,13 +346,15 @@ public final class SetupActivity extends Activity {
     private void firmware() {
         title.setText(R.string.firmware_title);
         firmwareShape = firmwareShape();
-        if (Kernel.hasFirmware(this)) {
+        if (FirmwareInstall.ready(this)) {
             item(R.string.firmware_title, getString(R.string.firmware_installed), GREEN);
             return;
         }
         next.setEnabled(false);
-        String total = Setup.bytes(FirmwareDownload.TOTAL);
-        text(body, getString(R.string.firmware_body, FirmwareDownload.VERSION, FirmwareDownload.BUILD,
+        boolean repair = Kernel.hasFirmware(this);
+        String total = Setup.bytes(FirmwareDownload.total(this));
+        if (repair) text(body, getString(R.string.firmware_exclave_body, total), 16, WHITE);
+        else text(body, getString(R.string.firmware_body, FirmwareDownload.VERSION, FirmwareDownload.BUILD,
                 FirmwareDownload.DEVICE_NAME, total), 16, WHITE);
         if (DownloadService.localRunning()) {
             text(body, getString(R.string.local_install), 15, WHITE);
@@ -363,7 +367,7 @@ public final class SetupActivity extends Activity {
             updateProgress();
             return;
         }
-        if (!DownloadService.running() && !FirmwareDownload.downloaded(this)
+        if (!repair && !DownloadService.running() && !FirmwareDownload.downloaded(this)
                 && FirmwareDownload.have(this) == 0 && Setup.storageOkLocal(this)) {
             if (FirmwareInstall.status.phase == FirmwareInstall.Phase.FAILED && !FirmwareDownload.downloaded(this))
                 text(body, getString(R.string.install_failed, FirmwareInstall.status.error), 15, RED);
@@ -377,7 +381,7 @@ public final class SetupActivity extends Activity {
         if (FirmwareDownload.downloaded(this)) {
             // Downloaded: made into the root on this device (FirmwareInstall), which takes minutes.
             item(R.string.firmware_title, getString(R.string.firmware_downloaded), GREEN);
-            text(body, getString(R.string.install_body), 15, WHITE);
+            if (!repair) text(body, getString(R.string.install_body), 15, WHITE);
             if (DownloadService.installing() || DownloadService.running()) {
                 progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
                 progress.setMax(1000);
@@ -394,7 +398,7 @@ public final class SetupActivity extends Activity {
                     FirmwareInstall.status.phase = FirmwareInstall.Phase.RUNNING;
                     main.postDelayed(this::render, 100);
                 });
-                button(body, getString(R.string.firmware_delete), v -> {
+                if (!repair) button(body, getString(R.string.firmware_delete), v -> {
                     FirmwareDownload.delete(this);
                     render();
                 });
@@ -461,15 +465,16 @@ public final class SetupActivity extends Activity {
         FirmwareDownload.Status s = FirmwareDownload.status;
         boolean running = DownloadService.running();
         long done = running ? s.done : FirmwareDownload.have(this);
-        progress.setProgress((int) (done * 1000 / FirmwareDownload.TOTAL));
-        progressText.setText(getString(R.string.firmware_progress, Setup.bytes(done), Setup.bytes(FirmwareDownload.TOTAL)));
+        long total = FirmwareDownload.total(this);
+        progress.setProgress((int) (done * 1000 / total));
+        progressText.setText(getString(R.string.firmware_progress, Setup.bytes(done), Setup.bytes(total)));
         String detail = "";
         int color = GREY;
         switch (s.phase) {
             case CONNECTING: detail = getString(R.string.firmware_connecting); break;
             case DOWNLOADING:
                 if (s.speed > 0) detail = getString(R.string.firmware_speed, Setup.bytes((long) s.speed),
-                        Setup.duration(this, (long) ((FirmwareDownload.TOTAL - done) / s.speed)));
+                        Setup.duration(this, (long) ((total - done) / s.speed)));
                 break;
             case WAITING: detail = getString(R.string.firmware_waiting, s.retryIn); color = AMBER; break;
             case VERIFYING: detail = getString(R.string.firmware_verifying); break;
@@ -487,7 +492,7 @@ public final class SetupActivity extends Activity {
     private void firstBoot() {
         title.setText(R.string.first_boot_title);
         text(body, getText(R.string.first_boot_body), 16, WHITE);
-        boolean firmware = Kernel.hasFirmware(this);
+        boolean firmware = FirmwareInstall.ready(this);
         if (!firmware) text(body, getString(R.string.first_boot_no_firmware), 15, RED);
         next.setText(R.string.first_boot_start);
         next.setEnabled(firmware);

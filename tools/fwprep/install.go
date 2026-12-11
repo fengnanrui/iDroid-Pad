@@ -20,6 +20,8 @@ const (
 	systemSize     = 8724152320
 	cryptexImage   = "141-80508-047.dmg.aea"
 	cryptexSize    = 2415919104
+	exclaveImage   = "141-80559-047.dmg.aea"
+	exclaveSize    = 553648128
 	deviceTree     = "DeviceTree.j510ap.im4p"
 	deviceTreeDir  = "Firmware/all_flash/" // in the IPSW; the download keeps the base name
 	deviceTreeSize = 60462
@@ -104,6 +106,11 @@ func install(args []string) error {
 		return fmt.Errorf("OS cryptex: %w", err)
 	}
 
+	step("exclave")
+	if err := stageExclaveAssets(*root, open); err != nil {
+		return fmt.Errorf("ExclaveOS assets: %w", err)
+	}
+
 	step("cache")
 	if err := prepareCache(filepath.Join(*root, "private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld"), HostOptions(),
 		func(done, total int) { fmt.Printf("progress %d %d\n", done, total) }); err != nil {
@@ -131,7 +138,7 @@ func install(args []string) error {
 		}
 	}
 	if !*keep && !*local {
-		for _, name := range []string{systemImage, cryptexImage} {
+		for _, name := range []string{systemImage, cryptexImage, exclaveImage} {
 			os.Remove(img(name))
 			os.Remove(img(name) + ".key")
 		}

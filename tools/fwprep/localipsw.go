@@ -18,6 +18,7 @@ var localMembers = []struct {
 }{
 	{deviceTreeDir + deviceTree, deviceTreeSize, false},
 	{cryptexImage, cryptexSize, true},
+	{exclaveImage, exclaveSize, true},
 	{systemImage, systemSize, true},
 }
 

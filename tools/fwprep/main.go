@@ -34,6 +34,8 @@ func main() {
 	switch os.Args[1] {
 	case "install":
 		err = install(os.Args[2:])
+	case "exclave-assets":
+		err = exclaveAssetsCmd(os.Args[2:])
 	case "ls":
 		err = ls(os.Args[2:])
 	case "extract":
@@ -65,6 +67,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage: fwprep install -firmware DIR -root DIR -ikernel PATH
+       fwprep exclave-assets ROOT IMAGE
        fwprep upgrade-v02 ROOT
        fwprep ls IMAGE [PATH]
        fwprep extract IMAGE DEST [PATH]

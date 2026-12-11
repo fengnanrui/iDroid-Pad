@@ -159,4 +159,6 @@
     <string name="update_available">有新版本 %1$s</string>
     <string name="update_failed">检查失败：%1$s</string>
 
+    <string name="firmware_exclave_body">补齐 iPadOS 显示资源（%1$s）。已安装的系统和数据会保留。</string>
+    <string name="install_exclave">正在准备显示资源</string>
 </resources>

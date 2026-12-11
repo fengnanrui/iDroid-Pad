@@ -33,10 +33,11 @@ final class FirmwareInstall {
      * like): the System volume and the cryptex are what take the time. The two sizes are
      * this firmware's (FirmwareDownload's build).
      */
-    private static final String[] STEPS = {"system", "cryptex", "cache", "registry", "data"};
-    private static final long[] WEIGHTS = {14_487_942_246L, 7_641_786_443L, 1_500_000_000L, 10_000_000L, 300_000_000L};
+    private static final String[] STEPS = {"system", "cryptex", "exclave", "cache", "registry", "data"};
+    private static final long EXCLAVE_ASSET_BYTES = 22_444_836L;
+    private static final long[] WEIGHTS = {14_487_942_246L, 7_641_786_443L, EXCLAVE_ASSET_BYTES, 1_500_000_000L, 10_000_000L, 300_000_000L};
     static final long TOTAL;
-    static long total() { return TOTAL; }
+    static long total() { return status.total; }
     static {
         long t = 0;
         for (long w : WEIGHTS) t += w;
@@ -48,7 +49,8 @@ final class FirmwareInstall {
     static final class Status {
         volatile Phase phase = Phase.IDLE;
         volatile int step = -1;     // index in STEPS
-        volatile long done;         // in TOTAL's units
+        volatile long done;         // in status.total's units
+        volatile long total = TOTAL;
         volatile double rate;       // units a second, smoothed
         volatile String error;
     }
@@ -67,6 +69,18 @@ final class FirmwareInstall {
     FirmwareInstall(Context c, Uri local) {
         context = c.getApplicationContext();
         this.local = local;
+    }
+
+    static boolean ready(Context c) {
+        if (!Kernel.hasFirmware(c)) return false;
+        File assets = new File(Kernel.home(c),
+                "root/private/preboot/Cryptexes/ExclaveOS/System/ExclaveKit/System/Library");
+        for (String dir : new String[] {"PrivateFrameworks/SILManagerAssets.framework",
+                "Frameworks/SILManagerComponent.framework/secureindicatorassets"}) {
+            for (String name : new String[] {"cam_mic.bin", "cam_mic.plist", "cam_mic_constraints.plist"})
+                if (new File(new File(assets, dir), name).length() == 0) return false;
+        }
+        return true;
     }
 
     static File staging(Context c) {
@@ -92,6 +106,8 @@ final class FirmwareInstall {
         status.done = 0;
         status.rate = 0;
         status.error = null;
+        boolean repair = Kernel.hasFirmware(context);
+        status.total = repair ? EXCLAVE_ASSET_BYTES : TOTAL;
         File home = Kernel.home(context), root = new File(home, "root"), staging = staging(context);
         String libs = context.getApplicationInfo().nativeLibraryDir;
         String lastError = null;
@@ -104,6 +120,10 @@ final class FirmwareInstall {
                     "-ikernel", libs + "/libikernel.so")
                     .directory(home)
                     .redirectError(new File(home, "fwprep.log"));
+            if (repair) {
+                b.command(libs + "/libfwprep.so", "exclave-assets", root.getPath(),
+                        FirmwareDownload.file(context, FirmwareDownload.EXCLAVE).getPath());
+            }
             if (fd != null) {
                 try { Os.lseek(fd.getFileDescriptor(), 0, OsConstants.SEEK_SET); }
                 catch (android.system.ErrnoException e) { throw new IOException("Select a local, seekable IPSW file", e); }
@@ -148,8 +168,10 @@ final class FirmwareInstall {
                 return false;
             }
             if (exit != 0 || !finished) throw new IOException(lastError != null ? lastError : "fwprep exited with " + exit);
-            if (root.exists() && !deleteTree(root)) throw new IOException("cannot remove the old " + root);
-            if (!staging.renameTo(root)) throw new IOException("cannot rename " + staging);
+            if (!repair) {
+                if (root.exists() && !deleteTree(root)) throw new IOException("cannot remove the old " + root);
+                if (!staging.renameTo(root)) throw new IOException("cannot rename " + staging);
+            }
             status.done = total();
             status.phase = Phase.DONE;
             Log.i(TAG, "firmware installed");

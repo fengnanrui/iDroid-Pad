@@ -5,7 +5,7 @@
 ## 安装和升级
 
 - 本仓库目前没有标为稳定版的 Mini APK。可按[构建说明](docs/building.md)生成测试包；后续版本见[本仓库发布页](https://github.com/fengnanrui/iDroid-Pad/releases)。首次启动可从 Apple 下载所需的固件文件，或选取同机型、同版本的原始 IPSW。APK 和仓库都不包含 Apple 固件。
-- 已安装 Mini 8 测试包的设备可用同签名 APK 覆盖更新。Android 包名为 `dev.idroid.mini8lab`，已下载的固件和数据可继续使用。
+- 已安装 Mini 8 测试包的设备可用同签名 APK 覆盖更新。Android 包名为 `dev.idroid.mini8lab`，已下载的固件和数据可继续使用。若设置引导提示补齐显示资源，只需下载约 554 MB 的 ExclaveOS 组件。
 - Mini 6 测试包 `dev.idroid.minilab` 与 iPhone 固件版 `dev.idroid.tablet` 可并存，各自使用独立镜像。
 
 ## 实机情况

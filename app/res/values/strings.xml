@@ -162,4 +162,6 @@
     <string name="update_available">Version %1$s is available</string>
     <string name="update_failed">Could not check: %1$s</string>
 
+    <string name="firmware_exclave_body">Download the missing iPadOS display resources (%1$s). Your installed system and data are kept.</string>
+    <string name="install_exclave">Preparing the display resources</string>
 </resources>

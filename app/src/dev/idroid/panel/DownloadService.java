@@ -84,7 +84,7 @@ public final class DownloadService extends Service {
                 } else {
                     if (!FirmwareDownload.downloaded(this)) d.run();
                     else FirmwareDownload.status.phase = FirmwareDownload.Phase.DONE;
-                    if (FirmwareDownload.status.phase == FirmwareDownload.Phase.DONE && !Kernel.hasFirmware(this)) {
+                    if (FirmwareDownload.status.phase == FirmwareDownload.Phase.DONE && !FirmwareInstall.ready(this)) {
                         installing = new FirmwareInstall(this);
                         installing.run();
                     }
@@ -129,11 +129,12 @@ public final class DownloadService extends Service {
             if (i.rate > 0)
                 text += " · " + getString(R.string.time_left, Setup.duration(this, (long) ((FirmwareInstall.total() - i.done) / i.rate)));
         } else {
-            permille = (int) (s.done * 1000 / FirmwareDownload.TOTAL);
-            text = getString(R.string.firmware_progress, Setup.bytes(s.done), Setup.bytes(FirmwareDownload.TOTAL));
+            long total = FirmwareDownload.total(this);
+            permille = (int) (s.done * 1000 / total);
+            text = getString(R.string.firmware_progress, Setup.bytes(s.done), Setup.bytes(total));
             if (s.phase == FirmwareDownload.Phase.DOWNLOADING && s.speed > 0)
                 text += " · " + getString(R.string.firmware_speed, Setup.bytes((long) s.speed),
-                        Setup.duration(this, (long) ((FirmwareDownload.TOTAL - s.done) / s.speed)));
+                        Setup.duration(this, (long) ((total - s.done) / s.speed)));
         }
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, SetupActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP),

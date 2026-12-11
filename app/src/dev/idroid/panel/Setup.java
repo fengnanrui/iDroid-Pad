@@ -56,7 +56,7 @@ final class Setup {
      * guide does, and the scripts that open the app expect iOS.
      */
     static boolean needed(Context c) {
-        if (!Kernel.hasFirmware(c)) return true;
+        if (!FirmwareInstall.ready(c)) return true;
         if (new File(Kernel.home(c), "setup-by-script").exists()) return false;
         return !prefs(c).getBoolean(DONE, false) || phantom(c) == Phantom.ON;
     }

@@ -42,10 +42,15 @@ final class FirmwareDownload {
      * fwprep's install.go has them too, and the IPSW's size, for an IPSW on the phone.
      */
     static final String SYSTEM = "141-80600-044.dmg.aea", CRYPTEX = "141-80508-047.dmg.aea",
-            DEVICE_TREE = "Firmware/all_flash/DeviceTree.j510ap.im4p";
-    private static final String[] MEMBERS = {DEVICE_TREE, CRYPTEX, SYSTEM};
-    private static final long[] SIZES = {60405L, 2415919104L, 8724152320L};
-    static final long TOTAL = SIZES[0] + SIZES[1] + SIZES[2];
+            EXCLAVE = "141-80559-047.dmg.aea", DEVICE_TREE = "Firmware/all_flash/DeviceTree.j510ap.im4p";
+    private static final String[] MEMBERS = {DEVICE_TREE, EXCLAVE, CRYPTEX, SYSTEM};
+    private static final long[] SIZES = {60405L, 553648128L, 2415919104L, 8724152320L};
+    static final long TOTAL;
+    static {
+        long total = 0;
+        for (long size : SIZES) total += size;
+        TOTAL = total;
+    }
 
     enum Phase { IDLE, CONNECTING, DOWNLOADING, WAITING, VERIFYING, PAUSED, DONE, FAILED }
 
@@ -83,15 +88,24 @@ final class FirmwareDownload {
         return new File(file(c, member).getPath() + ".part");
     }
 
+    private static boolean needed(Context c, String member) {
+        return !Kernel.hasFirmware(c) || EXCLAVE.equals(member);
+    }
+
+    static long total(Context c) {
+        return Kernel.hasFirmware(c) ? sizeOf(EXCLAVE) : TOTAL;
+    }
+
     static boolean downloaded(Context c) {
-        for (String m : MEMBERS) if (!file(c, m).exists()) return false;
+        for (String m : MEMBERS) if (needed(c, m) && !file(c, m).exists()) return false;
         return true;
     }
 
     /** How much is on the device: what the guide shows before a download starts again. */
     static long have(Context c) {
         long n = 0;
-        for (String m : MEMBERS) n += file(c, m).exists() ? sizeOf(m) : part(c, m).length();
+        for (String m : MEMBERS)
+            if (needed(c, m)) n += file(c, m).exists() ? sizeOf(m) : part(c, m).length();
         return n;
     }
 
@@ -141,7 +155,7 @@ final class FirmwareDownload {
                 dir(context).mkdirs();
                 List<Member> plan = plan();
                 for (Member m : plan) {
-                    if (file(context, m.name).exists()) continue;
+                    if (!needed(context, m.name) || file(context, m.name).exists()) continue;
                     fetch(m);
                     wait = 2;
                 }
