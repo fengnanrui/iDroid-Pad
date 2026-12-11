@@ -11,6 +11,7 @@ namespace idroid::darwin {
 // The J510AP guest uses the ARM64e.x1 system binaries and shared cache.
 inline constexpr int kGuestCpuType = 0x0100000C;
 inline constexpr int kGuestCpuSubtype = 12;
+inline constexpr uint32_t kGuestCpuFamily = 0x7db56df1u;  // CPUFAMILY_ARM_BORNEO (mach/machine.h)
 
 // errno (Darwin values; suffixed to avoid the host's macros).
 enum : int {

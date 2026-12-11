@@ -642,6 +642,14 @@ int main(void) {
     size_t n = sizeof grade;
     int ok = sysctlbyname("kern.grade_cputype", &grade, &n, arch, sizeof arch) == 0 &&
              n == sizeof grade && grade > 0;
+    uint32_t family = 0;
+    n = sizeof family;
+    // The family is also exposed at +0x80 on both Darwin commpages (kernel/commpage.cpp).
+    const volatile uint32_t *commpage_family = (const void *)(uintptr_t)0xFFFFFC080ULL;
+    const volatile uint32_t *commpage_ro_family = (const void *)(uintptr_t)0xFFFFF4080ULL;
+    if (sysctlbyname("hw.cpufamily", &family, &n, NULL, 0) != 0 || family != CPUFAMILY_ARM_BORNEO ||
+        *commpage_family != family || *commpage_ro_family != family)
+      ok = 0;
     arch[0] = 0x01000007;  // x86_64 is not executable here.
     n = sizeof grade;
     if (sysctlbyname("kern.grade_cputype", &grade, &n, arch, sizeof arch) != 0 || grade != 0)

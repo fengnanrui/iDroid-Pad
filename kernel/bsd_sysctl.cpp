@@ -129,7 +129,7 @@ const Entry kEntries[] = {
     {"hw.cputype", {0}, [] { return i32(darwin::kGuestCpuType); }},
     {"hw.cpusubtype", {0}, [] { return i32(darwin::kGuestCpuSubtype); }},
     {"hw.cpu64bit_capable", {0}, [] { return i32(1); }},
-    {"hw.cpufamily", {0}, [] { return i32(static_cast<int32_t>(0xda33d83du)); }},
+    {"hw.cpufamily", {0}, [] { return i32(static_cast<int32_t>(d::kGuestCpuFamily)); }},
     {"hw.cpusubfamily", {0}, [] { return i32(2); }},
     {"hw.cachelinesize", {0}, [] { return i64(128); }},
     {"hw.l1icachesize", {0}, [] { return i64(131072); }},
