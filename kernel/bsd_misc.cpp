@@ -218,6 +218,17 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         case 3:   // GET_SNAPSHOT
           *out = Sys::ok(0);
           return true;
+        case 28: {  // MEMORYSTATUS_CMD_CONVERT_MEMLIMIT_MB (XNU bsd/sys/kern_memorystatus.h)
+          proc::Info process;
+          if (!proc::info_of_pid(static_cast<int32_t>(a[1]), &process) || process.exited) {
+            *out = Sys::fail(d::ESRCH_);
+          } else {
+            const int32_t limit = static_cast<int32_t>(a[2]);
+            // Android manages memory pressure. This guest has no separate per-task default.
+            *out = Sys::ok(limit > 0 ? limit : INT32_MAX);
+          }
+          return true;
+        }
         case 2:   // SET_PRIORITY_PROPERTIES
         default:
           ILOG(kTrap, "  memorystatus_control cmd %u pid %d", cmd, static_cast<int>(a[1]));

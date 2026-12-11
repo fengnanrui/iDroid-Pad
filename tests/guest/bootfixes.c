@@ -30,6 +30,7 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
+extern int memorystatus_control(uint32_t command, int pid, uint32_t flags, void* buffer, size_t size);
 extern int __proc_info(int callnum, int pid, uint32_t flavor, uint64_t arg, void* buffer, int buffersize);
 extern int __mac_syscall(const char* policy, int call, void* arg);
 extern int fileport_makeport(int fd, mach_port_t* port);
@@ -646,6 +647,21 @@ int main(void) {
     if (sysctlbyname("kern.grade_cputype", &grade, &n, arch, sizeof arch) != 0 || grade != 0)
       ok = 0;
     printf("Mach-O executable architecture: %s\n", ok ? "ok" : "FAIL");
+    bad += !ok;
+  }
+
+  // 16. RunningBoard expects the converted memory limit as the syscall's return value.
+  {
+    const uint32_t convert = 28;
+    const int pid = getpid();
+    const int automatic = memorystatus_control(convert, pid, UINT32_MAX, NULL, 0);
+    int ok = automatic > 0 &&
+             memorystatus_control(convert, pid, 0, NULL, 0) == automatic &&
+             memorystatus_control(convert, pid, 256, NULL, 0) == 256;
+    errno = 0;
+    if (memorystatus_control(convert, INT32_MAX, 0, NULL, 0) != -1 || errno != ESRCH)
+      ok = 0;
+    printf("jetsam memory limit conversion: %s\n", ok ? "ok" : "FAIL");
     bad += !ok;
   }
 
