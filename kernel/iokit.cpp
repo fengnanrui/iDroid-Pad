@@ -1275,9 +1275,11 @@ void touches_note(uint64_t arrived, uint64_t stamped) {
   moves = 0;
 }
 
-// IOSharedDataQueue::enqueue. Lock held.
+// IOSharedDataQueue::enqueue. Lock held. Do not queue events before the
+// notification port is registered. A queue left nonempty without a message
+// would never notify its client when the next event arrives.
 void hid_enqueue(HidService& d, const void* data, uint32_t size) {
-  if (!d.queue) return;
+  if (!d.queue || !d.notify_port) return;
   uint32_t head = __atomic_load_n(&d.queue[1], __ATOMIC_ACQUIRE);
   uint32_t tail = __atomic_load_n(&d.queue[2], __ATOMIC_ACQUIRE);
   uint8_t* entries = reinterpret_cast<uint8_t*>(d.queue + 3);
@@ -1303,7 +1305,7 @@ void hid_enqueue(HidService& d, const void* data, uint32_t size) {
     return;
   }
   __atomic_store_n(&d.queue[2], new_tail, __ATOMIC_RELEASE);
-  if (tail == __atomic_load_n(&d.queue[1], __ATOMIC_ACQUIRE) && d.notify_port) {
+  if (tail == __atomic_load_n(&d.queue[1], __ATOMIC_ACQUIRE)) {
     // Data available: an empty message to the notification port.
     uint32_t msg[6] = {20 /*MAKE_SEND*/, 24, d.notify_port, 0, 0, 0};
     ipc::kernel_send(d.notify_port, 20, reinterpret_cast<const uint8_t*>(msg), sizeof msg);
