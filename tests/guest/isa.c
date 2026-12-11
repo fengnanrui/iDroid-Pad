@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <unistd.h>
 
 static void check_conversion(uint64_t bits, uint32_t expected, unsigned exact, uint64_t flags) {
   uint64_t value = UINT64_MAX, status;
@@ -33,6 +34,15 @@ static void check_pointer_auth(void) {
   assert(code == repeated && (uint32_t)code == 0);
 }
 
+static void check_physical_counter(void) {
+  uint64_t frequency, before, after;
+  asm volatile("mrs %0, cntfrq_el0" : "=r"(frequency));
+  asm volatile("isb\n\tmrs %0, cntpct_el0" : "=r"(before));
+  usleep(1000);
+  asm volatile("isb\n\tmrs %0, cntpct_el0" : "=r"(after));
+  assert(frequency != 0 && after > before);
+}
+
 int main(void) {
   check_conversion(0x4045000000000000ull, 42, 1, 0);
   check_conversion(0xc045c00000000000ull, 0xffffffd5u, 0, 1 << 4);
@@ -47,5 +57,6 @@ int main(void) {
   asm volatile("msr fpcr, %0" : : "r"(fpcr));
 
   check_pointer_auth();
+  check_physical_counter();
   puts("done");
 }

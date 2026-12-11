@@ -505,6 +505,9 @@ bool emulate_sysreg(ucontext_t* uc) {
     case 0xF78D:  // S3_6_C15_C1_5: SPRR/TPRO permission (JIT write protect): no-op
     case 0xDE85:  // S3_3_C13_C0_5: TPIDR2_EL0 (SME) when the host lacks it
       break;
+    case 0xDF01:  // CNTPCT_EL0: Android permits CNTVCT_EL0 at the same tick rate.
+      if (!read) return false;
+      [[fallthrough]];
     case 0xE7D6:  // S3_4_C15_C10_6: ACNTPCT_EL0 -> CNTVCT
     case 0xE7D5:  // S3_4_C15_C10_5
       asm volatile("isb; mrs %0, cntvct_el0" : "=r"(value));
