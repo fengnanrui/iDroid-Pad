@@ -966,10 +966,19 @@ void present(uint32_t swap_id, uint32_t surface_id, bool by_host = false, bool* 
     uint32_t w = static_cast<uint32_t>(lay.width), h = static_cast<uint32_t>(lay.height);
     const uint64_t offset = lay.plane_count ? lay.planes[0].offset : 0;
     const uint64_t stride = lay.plane_count ? lay.planes[0].bytes_per_row : lay.bytes_per_row;
-    if (!w || !h || w > 8192 || h > 8192 || lay.bytes_per_element != 4 ||
-        stride < uint64_t(w) * 4 || offset > lay.alloc_size || h > (lay.alloc_size - offset) / stride) {
-      ILOG(kMissing, "framebuffer: swap %u surface %u is %ux%u with %u bytes per element", swap_id, surface_id, w, h,
-           lay.bytes_per_element);
+    const bool rgba16f = lay.pixel_format == 0x52476841;  // RGhA
+    const uint64_t row_bytes = uint64_t{w} * (rgba16f ? 8 : 4);
+    const bool packed_plane = lay.pixel_format == 0x62336138 || lay.pixel_format == 0x77333072;
+    const bool geometry = lay.plane_count ? packed_plane : (lay.element_width == 1 && lay.element_height == 1);
+    uint64_t tail_rows = 0;
+    const bool valid_layout =
+        lay.width == w && lay.height == h && w && h && w <= 8192 && h <= 8192 && geometry &&
+        lay.bytes_per_element == (rgba16f ? 8 : 4) && stride >= row_bytes &&
+        offset <= lay.alloc_size && !__builtin_mul_overflow(uint64_t{h - 1}, stride, &tail_rows) &&
+        tail_rows <= lay.alloc_size - offset && row_bytes <= lay.alloc_size - offset - tail_rows;
+    if (!valid_layout) {
+      ILOG(kMissing, "framebuffer: swap %u surface %u invalid layout (%ux%u, bpe=%u, planes=%u)",
+           swap_id, surface_id, w, h, lay.bytes_per_element, lay.plane_count);
       iosurface::unhold(surface_id);
       return;
     }

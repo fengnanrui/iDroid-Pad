@@ -148,6 +148,21 @@ uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height) {
 #endif
   for (uint32_t y = 0; y < p.height; ++y) {
     const uint8_t* s = p.pixels + y * p.bytes_per_row;
+    if (p.pixel_format == 0x52476841) {
+      for (uint32_t x = 0; x < p.width; ++x, s += 8, d += 4) {
+        __fp16 ch[4];
+        memcpy(ch, s, sizeof ch);
+        for (int c = 0; c < 3; ++c) {
+          float v = ch[c];
+          d[c] = v > 0 ? (v >= 1 ? 255 : static_cast<uint8_t>(v * 255 + 0.5f)) : 0;
+        }
+        d[3] = 0xff;
+        uint32_t px;
+        memcpy(&px, d, 4);
+        h0 = (h0 ^ px) * kPrime;
+      }
+      continue;
+    }
     uint32_t x = 0;
     // The colour plane of b3a8 and w30r packs B, G, R from the low bits up.
     // Codes 384 and 895 represent the black and white points of the SDR panel link.
