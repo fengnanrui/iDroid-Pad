@@ -103,22 +103,50 @@ public final class MainActivity extends Activity {
     }
 
     /**
+     * A back before Android 14, which says nothing of its gesture: the panel saw where the touch
+     * that became it came down (PanelView.takenEdge). From the right edge it is Home, as on
+     * Android 14; from the left edge it is nothing on iOS, as before (the middle of that edge is
+     * iOS's own, PanelView.updateGestureExclusion). With no such touch it is the button's, so
+     * Home, unless Android navigates by gestures: then there is no button, the gesture was one the
+     * panel did not see, and its edge is not known, so nothing is done rather than a Home that a
+     * swipe from the left did not ask for.
+     */
+    private void backUnseen() {
+        if (!panel.showsIos()) {
+            moveTaskToBack(true);
+            return;
+        }
+        int edge = panel.takenEdge();
+        if (edge == PanelView.EDGE_RIGHT || (edge == PanelView.EDGE_NONE && !gestureNavigation())) backWithoutGesture();
+    }
+
+    /** Whether Android navigates by gestures (no back button): the system's own setting, 2 for gestures. */
+    private static boolean gestureNavigation() {
+        android.content.res.Resources r = android.content.res.Resources.getSystem();
+        int id = r.getIdentifier("config_navBarInteractionMode", "integer", "android");
+        return id != 0 && r.getInteger(id) == 2;
+    }
+
+    /**
      * Android's back gesture from the left edge is iOS's, as it happens: the system tells how
      * the finger moves from the moment it takes the gesture, and the panel's finger moves with
      * it (PanelView.backStart). One from the right edge (iOS has none there) and a back with
-     * no gesture (the button, which gets onBackInvoked alone) go through backWithoutGesture: Home,
-     * or with no iOS on the panel, out of the app.
+     * no gesture (the button: onBackInvoked alone, or from Android 16 a gesture of no edge) go
+     * through backWithoutGesture: Home, or with no iOS on the panel, out of the app.
      */
     @android.annotation.TargetApi(34)
     private void followBackGestures() {
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                 new OnBackAnimationCallback() {
                     private boolean following;  // a gesture under way, which iOS takes
+                    private boolean fromLeft;   // a gesture under way from the left edge, taken or not
 
                     @Override
                     public void onBackStarted(BackEvent e) {
-                        // iOS has no back from the right edge: that one ends in backWithoutGesture.
-                        following = e.getSwipeEdge() != BackEvent.EDGE_RIGHT && panel.backStart(e.getTouchX(), e.getTouchY());
+                        // The left edge alone is iOS's: from the right, and from no edge (the
+                        // button's, as Android 16 tells it), a back ends in backWithoutGesture.
+                        fromLeft = e.getSwipeEdge() == BackEvent.EDGE_LEFT;
+                        following = fromLeft && panel.backStart(e.getTouchX(), e.getTouchY());
                     }
 
                     @Override
@@ -129,15 +157,16 @@ public final class MainActivity extends Activity {
                     @Override
                     public void onBackCancelled() {
                         if (following) panel.backEnd(false);
-                        following = false;
+                        following = fromLeft = false;
                     }
 
                     @Override
                     public void onBackInvoked() {
-                        boolean wasFollowing = following;
-                        following = false;
+                        boolean wasFollowing = following, wasFromLeft = fromLeft;
+                        following = fromLeft = false;
                         if (wasFollowing) panel.backEnd(true);
-                        else backWithoutGesture();
+                        // One from the left that iOS did not take is no Home either.
+                        else if (!wasFromLeft || !panel.showsIos()) backWithoutGesture();
                     }
                 });
     }
@@ -146,7 +175,7 @@ public final class MainActivity extends Activity {
     @android.annotation.TargetApi(33)
     private void takeBack() {
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                this::backWithoutGesture);
+                this::backUnseen);
     }
 
     @Override
@@ -154,7 +183,7 @@ public final class MainActivity extends Activity {
         // Before Android 13 back is a key (from 13 on, onCreate's callback has it), with nothing
         // of the gesture before its end.
         if (e.getKeyCode() == KeyEvent.KEYCODE_BACK) {
-            if (e.getAction() == KeyEvent.ACTION_UP && !e.isCanceled()) backWithoutGesture();
+            if (e.getAction() == KeyEvent.ACTION_UP && !e.isCanceled()) backUnseen();
             return true;
         }
         int usage;
