@@ -132,3 +132,33 @@
 +		t.Fatal("accepted a corrupted SHA3-256 node")
 +	}
  }
+--- a/apfs.go
++++ b/apfs.go
+@@ -543,5 +543,5 @@
+ 		}
+ 		if err := root.MkdirAll(path, 0755); err != nil {
+-			return fmt.Errorf("failed to create directory %s: %v", path, err)
++			return fmt.Errorf("failed to create directory %s: %w", path, err)
+ 		}
+ 		children, err := a.fsOMapBtree.GetFSRecordsForOid(a.r, a.FSRootBtree, types.OidT(val.FileID), types.XidT(^uint64(0)))
+--- a/apfs_test.go
++++ b/apfs_test.go
+@@ -3,4 +3,5 @@
+ import (
+ 	"bytes"
++	"errors"
+ 	"fmt"
+ 	"io"
+@@ -170,6 +171,10 @@
+ 			}
+ 			err := copyTestFS(records...).Copy("/source", dest)
+-			if err == nil || !strings.Contains(err.Error(), "path escapes from parent") {
+-				t.Fatalf("Copy error = %v, want root escape error", err)
++			// Some Go versions reject an existing directory symlink at mkdirat
++			// before resolving its target. Both paths must leave the outside
++			// file and directory untouched, as checked below.
++			blockedDirectory := strings.HasSuffix(scenario, "directory") && errors.Is(err, os.ErrExist)
++			if err == nil || (!blockedDirectory && !strings.Contains(err.Error(), "path escapes from parent")) {
++				t.Fatalf("Copy error = %v, want confinement to reject the path", err)
+ 			}
+ 			got, err := os.ReadFile(outsideFile)
