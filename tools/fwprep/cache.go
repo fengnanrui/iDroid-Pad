@@ -53,16 +53,8 @@ func branch(from, to uint64) uint32 { return 0x14000000 | uint32(((to-from)>>2)&
 // Code patches, by unslid address (a patch already made is left; expect, where given, is
 // what must be there otherwise). New ones go here; `fwprep cache -patch-only` adds them to
 // a prepared cache.
-var codePatches = []codePatch{
-	// QuartzCore: no Metal device exists, so the window server composites in software.
-	// CA::WindowServer::AccelServer::renderer() becomes a jump to Server::sw_renderer()
-	// (the CPU renderer every server carries); render_update/render_surface take whatever
-	// renderer() returns. (Where the GPU's host runs, ikernel undoes this at load:
-	// kernel/loader.cpp.)
-	{0x184301BB4, []uint32{0xD503237F}, []uint32{branch(0x184301BB4, 0x1846713D8)}},
-	// CAMetalContextCreate() waits 30 s for an IOAcceleratorES service: return NULL at once.
-	{0x1846BA540, nil, []uint32{0xD2800000, 0xD65F03C0}},
-}
+// Old CPU compositor patch addresses do not apply to 24B8156.
+var codePatches = []codePatch{}
 
 var le = binary.LittleEndian
 
@@ -405,7 +397,7 @@ func hostHWCap(bit uint64) bool {
 // prepareCache prepares the cache files in dir in place and deletes what the device has no
 // use for (the symbols, the atlas).
 func prepareCache(dir string, o Options, progress func(done, total int)) error {
-	all, err := filepath.Glob(filepath.Join(dir, "dyld_shared_cache_arm64e*"))
+	all, err := filepath.Glob(filepath.Join(dir, "dyld_shared_cache_arm64e_x1*"))
 	if err != nil {
 		return err
 	}
@@ -498,7 +490,7 @@ func mapFile(path string, fn func(b []byte) error) error {
 
 // patchCache makes the code patches alone, in a prepared cache: for a patch added since.
 func patchCache(dir string) error {
-	all, err := filepath.Glob(filepath.Join(dir, "dyld_shared_cache_arm64e*"))
+	all, err := filepath.Glob(filepath.Join(dir, "dyld_shared_cache_arm64e_x1*"))
 	if err != nil {
 		return err
 	}
@@ -523,15 +515,15 @@ func patchCache(dir string) error {
 // system has them (APFS: only the blocks the preparation changes take space), for
 // prepareCache to prepare: the main file and its subcaches, not the symbols, the atlas or
 // what other tools leave beside them (ipsw's .a2s).
-var cacheFileName = regexp.MustCompile(`^dyld_shared_cache_arm64e(\.[0-9]+(\.dyld[a-z]+)?)?$`)
+var cacheFileName = regexp.MustCompile(`^dyld_shared_cache_arm64e_x1(\.[0-9]+(\.dyld[a-z]+)?)?$`)
 
 func cloneCache(src, dir string) error {
-	all, err := filepath.Glob(filepath.Join(src, "dyld_shared_cache_arm64e*"))
+	all, err := filepath.Glob(filepath.Join(src, "dyld_shared_cache_arm64e_x1*"))
 	if err != nil {
 		return err
 	}
 	if len(all) == 0 {
-		return fmt.Errorf("no dyld_shared_cache_arm64e* in %s", src)
+		return fmt.Errorf("no dyld_shared_cache_arm64e_x1* in %s", src)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

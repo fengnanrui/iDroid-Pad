@@ -64,7 +64,7 @@ T rd(const uint8_t* p) {
 }
 
 bool is_cache_file(const char* name) {
-  static const char kPrefix[] = "dyld_shared_cache_arm64e";
+  static const char kPrefix[] = "dyld_shared_cache_arm64e_x1";
   if (strncmp(name, kPrefix, sizeof kPrefix - 1) != 0) return false;
   const char* dot = strrchr(name, '.');
   if (!dot) return true;
@@ -171,34 +171,10 @@ void make_dynamic_region(const char* guest_dir) {
   uint32_t cache_off = 256;
   memcpy(p + 36, &cache_off, 4);
   strcpy(reinterpret_cast<char*>(p + cache_off),
-         "/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e");
+         "/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e_x1");
   mprotect(p, len, PROT_READ);
-  register_file(g_cache.dev, g_cache.ino, "/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e");
+  register_file(g_cache.dev, g_cache.ino, "/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e_x1");
   (void)guest_dir;
-}
-
-// Where there is a GPU, the window server composites with Metal as it does on a phone:
-// the two functions of QuartzCore that fwprep turned to the CPU renderer in the cache's
-// file (codePatches in tools/fwprep/cache.go) get their first instructions back, in this
-// process's copy of the pages. A word that is neither the patch's nor the original's is
-// another cache: left alone.
-void restore_metal_compositor() {
-  struct Word { uint64_t addr; uint32_t patched, original; };
-  static const Word kWords[] = {
-      {0x184301BB4, 0x140DBE09, 0xD503237F},  // AccelServer::renderer: b sw_renderer / pacibsp
-      {0x1846BA540, 0xD2800000, 0xD503237F},  // CAMetalContextCreate: mov x0, #0 / pacibsp
-      {0x1846BA544, 0xD65F03C0, 0xA9BE4FF4},  //   ret / stp x20, x19, [sp, #-0x20]!
-  };
-  for (const Word& w : kWords) {
-    auto* p = reinterpret_cast<uint32_t*>(w.addr);
-    if (!vm::range_in_guest(w.addr, 4) || (*p != w.patched && *p != w.original)) {
-      logf("ikernel: the cache's QuartzCore is not the one known: the window server stays on the CPU");
-      return;
-    }
-  }
-  for (const Word& w : kWords)
-    if (*reinterpret_cast<uint32_t*>(w.addr) != w.original && !vm::write_code(w.addr, &w.original, 4))
-      fatal("cache code at %#llx: %s", (unsigned long long)w.addr, strerror(errno));
 }
 
 constexpr uint32_t kSvcInsn = 0xD4001001u;           // svc #0x80
@@ -441,17 +417,16 @@ void map_shared_cache(const char* guest_dir) {
   DIR* d = opendir(host);
   if (!d) fatal("cache dir %s: %s", host, strerror(errno));
   char main_path[path::kMax];
-  snprintf(main_path, sizeof main_path, "%s/dyld_shared_cache_arm64e", host);
+  snprintf(main_path, sizeof main_path, "%s/dyld_shared_cache_arm64e_x1", host);
   map_cache_file(main_path, true);
   if (!g_cache.base) fatal("no shared cache at %s", main_path);
   while (dirent* e = readdir(d)) {
-    if (!is_cache_file(e->d_name) || strcmp(e->d_name, "dyld_shared_cache_arm64e") == 0) continue;
+    if (!is_cache_file(e->d_name) || strcmp(e->d_name, "dyld_shared_cache_arm64e_x1") == 0) continue;
     char p[path::kMax];
     snprintf(p, sizeof p, "%s/%s", host, e->d_name);
     map_cache_file(p, false);
   }
   closedir(d);
-  if (gpu::present()) restore_metal_compositor();
   patch_shared_cache_fast_svc();
   make_dynamic_region(guest_dir);
   if (g_cache.dynamic_offset && g_cache.dynamic_size) {
@@ -499,7 +474,7 @@ void reset_and_map_shared_cache(const char* guest_dir) {
     vm::reset_keeping(g_ro_ranges, g_nro_ranges);
     g_nknown = 0;
     register_file(g_cache.dev, g_cache.ino,
-                  "/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e");
+                  "/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e_x1");
     for (int f = 0; f < g_nwr_files; ++f) {
       int fd = open(g_wr_files[f], O_RDONLY | O_CLOEXEC);
       if (fd < 0) fatal("open %s: %s", g_wr_files[f], strerror(errno));

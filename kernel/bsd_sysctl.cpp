@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// sysctl: the values an iPad mini 6 (iPad14,1, J310AP, A15) on iOS 27.2.1 (24B156) reports,
+// sysctl: the values an iPad mini (A20 Pro) (iPad19,1, J510AP, A20 Pro) on iOS 27.2.1 (24B8156) reports,
 // with host counts for CPUs and memory.
 #include <sys/sysinfo.h>
 #include <sys/uio.h>
@@ -59,7 +59,7 @@ const Entry kEntries[] = {
     {"kern.ostype", {1, 1}, [] { return str("Darwin"); }},
     {"kern.osrelease", {1, 2}, [] { return str("27.2.0"); }},
     {"kern.osrevision", {1, 3}, [] { return i32(199506); }},
-    {"kern.version", {1, 4}, [] { return str("Darwin Kernel Version 27.2.0: Tue Oct 13 21:26:30 PDT 2026; root:xnu-13432.42.3~28/RELEASE_ARM64_T8110"); }},
+    {"kern.version", {1, 4}, [] { return str("Darwin Kernel Version 27.2.0; iDroid ARM64 virtual kernel"); }},
     {"kern.maxvnodes", {1, 5}, [] { return i32(150000); }},
     {"kern.maxproc", {1, 6}, [] { return i32(2000); }},
     {"kern.maxfiles", {1, 7}, [] { return i32(150000); }},
@@ -71,7 +71,7 @@ const Entry kEntries[] = {
     {"kern.maxfilesperproc", {1, 29}, [] { return i32(10240); }},
     {"kern.maxprocperuid", {1, 30}, [] { return i32(1000); }},
     {"kern.usrstack64", {1, 59}, [] { return i64(0x170000000); }},
-    {"kern.osversion", {1, 65}, [] { return str("24B156"); }},
+    {"kern.osversion", {1, 65}, [] { return str("24B8156"); }},
     {"kern.osproductversion", {0}, [] { return str("27.2.1"); }},
     {"kern.osproductversioncompat", {0}, [] { return str("27.2.1"); }},
     {"kern.osreleasetype", {0}, [] { return str("User"); }},
@@ -102,8 +102,8 @@ const Entry kEntries[] = {
     {"kern.osbuildconfig", {0}, [] { return str("user"); }},
     {"kern.dyld_flags", {0}, [] { return i64(0); }},
     {"hw.osenvironment", {0}, [] { return str(""); }},
-    {"hw.target", {0}, [] { return str("J310AP"); }},
-    {"hw.jetsam_properties_product_type", {0}, [] { return str("J310"); }},
+    {"hw.target", {0}, [] { return str("J510AP"); }},
+    {"hw.jetsam_properties_product_type", {0}, [] { return str("J510"); }},
     {"hw.ephemeral_storage", {0}, [] { return i32(0); }},
     {"hw.features.allows_security_research", {0}, [] { return i32(0); }},
     {"security.mac.lockdown_mode_state", {0}, [] { return i32(0); }},
@@ -112,8 +112,8 @@ const Entry kEntries[] = {
     {"vm.ecc.enabled", {0}, [] { return i32(0); }},
     {"kern.bootobjectspath", {0}, [] { return str(""); }},
     {"kern.memorystatus_level", {0}, [] { return i32(80); }},
-    {"hw.machine", {6, 1}, [] { return str("iPad14,1"); }},
-    {"hw.model", {6, 2}, [] { return str("J310AP"); }},
+    {"hw.machine", {6, 1}, [] { return str("iPad19,1"); }},
+    {"hw.model", {6, 2}, [] { return str("J510AP"); }},
     {"hw.ncpu", {6, 3}, [] { return i32(ncpu()); }},
     {"hw.byteorder", {6, 4}, [] { return i32(1234); }},
     {"hw.physmem", {6, 5}, [] { return i32(memsize() > 0x7fffffff ? 0x7fffffff : memsize()); }},
@@ -137,8 +137,8 @@ const Entry kEntries[] = {
     {"hw.l2cachesize", {0}, [] { return i64(4194304); }},
     {"hw.tbfrequency", {0}, [] { uint64_t f; asm volatile("mrs %0, cntfrq_el0" : "=r"(f)); return i64(static_cast<int64_t>(f)); }},
     {"hw.pagesize32", {0}, [] { return i64(16384); }},
-    {"hw.targettype", {0}, [] { return str("J310"); }},
-    {"hw.product", {0}, [] { return str("iPad14,1"); }},
+    {"hw.targettype", {0}, [] { return str("J510"); }},
+    {"hw.product", {0}, [] { return str("iPad19,1"); }},
     {"hw.nperflevels", {0}, [] { return i32(1); }},
     {"hw.perflevel0.physicalcpu", {0}, [] { return i32(ncpu()); }},
     {"hw.perflevel0.logicalcpu", {0}, [] { return i32(ncpu()); }},

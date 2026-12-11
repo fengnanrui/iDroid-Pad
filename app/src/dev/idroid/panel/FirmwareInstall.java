@@ -100,7 +100,7 @@ final class FirmwareInstall {
             if (local != null && fd == null) throw new IOException("Cannot open local IPSW");
             ProcessBuilder b = new ProcessBuilder(libs + "/libfwprep.so", "install",
                     "-firmware", FirmwareDownload.dir(context).getPath(),
-                    "-root", staging.getPath(),
+                    "-root", staging.getPath(), "-keep",
                     "-ikernel", libs + "/libikernel.so")
                     .directory(home)
                     .redirectError(new File(home, "fwprep.log"));
@@ -168,7 +168,7 @@ final class FirmwareInstall {
             process = null;
             if (socketPath != null) socketPath.delete();
             if (local != null) {
-                new File(FirmwareDownload.dir(context), "DeviceTree.j310ap.im4p.local").delete();
+                new File(FirmwareDownload.dir(context), "DeviceTree.j510ap.im4p.local").delete();
                 if (status.phase != Phase.DONE) deleteTree(staging);
             }
         }

@@ -1,0 +1,134 @@
+--- a/reader.go
++++ b/reader.go
+@@ -5,6 +5,7 @@
+ 	"cmp"
+ 	"compress/zlib"
+ 	"crypto/sha256"
++	"crypto/sha3"
+ 	"encoding/binary"
+ 	"fmt"
+ 	"io"
+@@ -65,6 +66,9 @@
+ 	cmpRsrcLZBitmap     = uint32(types.CMP_RSRC_LZBITMAP)
+ )
+ 
++// SHA3-256 over a 4 KiB APFS node, as declared by the integrity metadata in 24B8156.
++const hashSHA3_256_4K = 0x106
++
+ var le = binary.LittleEndian
+ 
+ // Reader reads a single-volume, 4 KiB-block APFS container, such as the sealed
+@@ -73,7 +77,7 @@
+ // Every block must pass its object checksum. The one exception is a header-less
+ // node of the file-system or file-extent tree on a volume that declares
+ // APFS_INCOMPAT_SEALED_VOLUME. Children of a hashed file-system tree node are
+-// also verified against the SHA-256 their parent holds. The volume seal itself
++// also verified against the digest their parent holds. The volume seal itself
+ // is not verified.
+ //
+ // Memory use is bounded by fixed-size caches. A Reader is not safe for
+@@ -86,13 +90,14 @@
+ 	rootOID     uint64
+ 	root        uint64
+ 	extentRoot  uint64
++	hashType    uint32
+ 	sealed      bool // the volume sets APFS_INCOMPAT_SEALED_VOLUME
+ 	cache       *lru.Cache[uint64, *readerBlock]
+ }
+ 
+ // readerBlock is a cached block. checksummed records whether its object
+ // checksum verified, so a header-less node cached for a sealed tree is never
+-// handed to a caller that requires a checksum. sum is its SHA-256 once a
++// handed to a caller that requires a checksum. sum is its digest once a
+ // sealed parent has asked for it.
+ type readerBlock struct {
+ 	data        []byte
+@@ -212,6 +217,29 @@
+ 	r.rootOID = le.Uint64(volume[136:])
+ 	r.extentRoot = le.Uint64(volume[1032:])
+ 	r.sealed = le.Uint64(volume[56:])&uint64(types.APFS_INCOMPAT_SEALED_VOLUME) != 0
++	if r.sealed {
++		// The volume's integrity metadata object is addressed through its object map.
++		// The on-disk type is at byte 40, following the object header, version and flags.
++		if integrityOID := le.Uint64(volume[1024:]); integrityOID != 0 {
++			address, err := r.mapping(r.omap, integrityOID, r.transaction)
++			if err != nil {
++				return nil, fmt.Errorf("APFS integrity metadata: %w", err)
++			}
++			metadata, err := r.block(address)
++			if err != nil {
++				return nil, fmt.Errorf("APFS integrity metadata: %w", err)
++			}
++			if le.Uint32(metadata[24:])&0xffff != uint32(types.OBJECT_TYPE_INTEGRITY_META) {
++				return nil, fmt.Errorf("invalid APFS integrity metadata object type")
++			}
++			r.hashType = le.Uint32(metadata[40:])
++			switch r.hashType {
++			case uint32(types.APFS_HASH_SHA256), hashSHA3_256_4K:
++			default:
++				return nil, fmt.Errorf("unsupported APFS integrity hash %#x", r.hashType)
++			}
++		}
++	}
+ 	r.root, err = r.mapping(r.omap, r.rootOID, r.transaction)
+ 	if err != nil {
+ 		return nil, err
+@@ -244,7 +272,7 @@
+ 
+ // treeBlock returns a file-system or file-extent tree node. On a sealed volume
+ // the node may be header-less instead of checksummed, and a non-empty hash
+-// must match its SHA-256.
++// must match the digest selected by the volume.
+ func (r *Reader) treeBlock(address uint64, hash []byte) ([]byte, error) {
+ 	block, err := r.load(address, r.sealed)
+ 	if err != nil {
+@@ -252,7 +280,12 @@
+ 	}
+ 	if len(hash) > 0 {
+ 		if !block.summed {
+-			block.sum, block.summed = sha256.Sum256(block.data), true
++			if r.hashType == hashSHA3_256_4K {
++				block.sum = sha3.Sum256(block.data)
++			} else {
++				block.sum = sha256.Sum256(block.data)
++			}
++			block.summed = true
+ 		}
+ 		if !bytes.Equal(hash, block.sum[:]) {
+ 			return nil, fmt.Errorf("APFS child hash mismatch")
+--- a/reader_test.go
++++ b/reader_test.go
+@@ -4,6 +4,7 @@
+ 	"bytes"
+ 	"compress/zlib"
+ 	"crypto/sha256"
++	"crypto/sha3"
+ 	"encoding/binary"
+ 	"encoding/hex"
+ 	"errors"
+@@ -896,4 +897,25 @@
+ 			}
+ 		}
+ 	})
++}
++
++func TestReaderSHA3SealedChild(t *testing.T) {
++	image := rangedFixture()
++	block := testBlock(image, 7)
++	digest := sha3.Sum256(block)
++	fs := openTestReader(t, image)
++	fs.hashType = hashSHA3_256_4K
++	if _, err := fs.treeBlock(7, digest[:]); err != nil {
++		t.Fatalf("correct SHA3-256 digest rejected: %v", err)
++	}
++	sha2Digest := sha256.Sum256(block)
++	if _, err := fs.treeBlock(7, sha2Digest[:]); err == nil {
++		t.Fatal("accepted a SHA-256 digest for a SHA3-256 volume")
++	}
++	block[2000] ^= 1
++	fs = openTestReader(t, image)
++	fs.hashType = hashSHA3_256_4K
++	if _, err := fs.treeBlock(7, digest[:]); err == nil {
++		t.Fatal("accepted a corrupted SHA3-256 node")
++	}
+ }

@@ -15,14 +15,14 @@ import (
 // The IPSW and the members of it the app downloads, with their sizes unpacked: as in
 // FirmwareDownload.java, which changes with them (it has the device tree's packed size).
 const (
-	ipswSize       = 11076975641
-	systemImage    = "141-10472-224.dmg.aea"
-	systemSize     = 8053063680
-	cryptexImage   = "141-09336-234.dmg.aea"
+	ipswSize       = 12558017311
+	systemImage    = "141-80600-044.dmg.aea"
+	systemSize     = 8724152320
+	cryptexImage   = "141-80508-047.dmg.aea"
 	cryptexSize    = 2415919104
-	deviceTree     = "DeviceTree.j310ap.im4p"
+	deviceTree     = "DeviceTree.j510ap.im4p"
 	deviceTreeDir  = "Firmware/all_flash/" // in the IPSW; the download keeps the base name
-	deviceTreeSize = 40079
+	deviceTreeSize = 60462
 )
 
 // install makes a root ikernel boots out of the downloaded members, in `root`, which must

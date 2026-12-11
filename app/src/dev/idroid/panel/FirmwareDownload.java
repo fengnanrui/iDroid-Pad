@@ -34,17 +34,17 @@ final class FirmwareDownload {
     private static final String TAG = "iDroid";
 
     /** The firmware iDroid runs (README): one build, for one iPad model. */
-    static final String VERSION = "27.2.1", BUILD = "24B156", DEVICE = "iPad14,1", DEVICE_NAME = "iPad mini 6 Wi-Fi";
-    static final String URL_IPSW = "https://updates.cdn-apple.com/2026FallFCS/3817acb0-03ca-45b0-9e74-e37622c5d7a6/iPad_Fall_2021_27.2.1_24B156_Restore.ipsw";
-    private static final long IPSW_SIZE = 11076975641L;
+    static final String VERSION = "27.2.1", BUILD = "24B8156", DEVICE = "iPad19,1", DEVICE_NAME = "iPad mini (A20 Pro) Wi-Fi";
+    static final String URL_IPSW = "https://updates.cdn-apple.com/2026FallFCS/8da0c0d3-af9e-4eed-807e-c5f9edcc6a67/iPad19,1,iPad19,2_27.2.1_24B8156_Restore.ipsw";
+    private static final long IPSW_SIZE = 12558017311L;
     /**
      * The members, with their sizes in the archive (a check, and the total before the archive is read).
      * fwprep's install.go has them too, and the IPSW's size, for an IPSW on the phone.
      */
-    static final String SYSTEM = "141-10472-224.dmg.aea", CRYPTEX = "141-09336-234.dmg.aea",
-            DEVICE_TREE = "Firmware/all_flash/DeviceTree.j310ap.im4p";
+    static final String SYSTEM = "141-80600-044.dmg.aea", CRYPTEX = "141-80508-047.dmg.aea",
+            DEVICE_TREE = "Firmware/all_flash/DeviceTree.j510ap.im4p";
     private static final String[] MEMBERS = {DEVICE_TREE, CRYPTEX, SYSTEM};
-    private static final long[] SIZES = {40094L, 2415919104L, 8053063680L};
+    private static final long[] SIZES = {60405L, 2415919104L, 8724152320L};
     static final long TOTAL = SIZES[0] + SIZES[1] + SIZES[2];
 
     enum Phase { IDLE, CONNECTING, DOWNLOADING, WAITING, VERIFYING, PAUSED, DONE, FAILED }

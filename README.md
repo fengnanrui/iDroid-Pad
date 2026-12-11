@@ -1,16 +1,16 @@
 # 平板视窗 · iDroid-Pad
 
-平板视窗在 ARM64 安卓平板上运行 iPad mini 6 Wi-Fi 的 iPadOS。项目基于 [tiann/iDroid](https://github.com/tiann/iDroid)，独立维护平板显示、触控和固件适配。默认机型为 **iPad14,1（J310AP）**，固件版本为 **27.2.1（24B156）**。
+平板视窗是面向 ARM64 安卓平板的 iPadOS 兼容性测试项目。项目基于 [tiann/iDroid](https://github.com/tiann/iDroid)，独立维护平板显示、触控和固件适配。默认测试机型为 **iPad mini（A20 Pro，Wi-Fi，iPad19,1 / J510AP）**，固件版本为 **iPadOS 27.2.1（24B8156）**。
 
 ## 安装和升级
 
 - 本仓库目前没有标为稳定版的 Mini APK。可按[构建说明](docs/building.md)生成测试包；后续版本见[本仓库发布页](https://github.com/fengnanrui/iDroid-Pad/releases)。首次启动可从 Apple 下载所需的固件文件，或选取同机型、同版本的原始 IPSW。APK 和仓库都不包含 Apple 固件。
-- 已安装「Mini 固件测试」的设备可直接覆盖安装同签名的平板版。保留 Android 包名 `dev.idroid.minilab`，以便继续使用原来的 Mini 固件、应用和数据。请勿卸载或清除存储。
-- 旧 iPhone 固件版 `dev.idroid.tablet` 可以并存，使用独立磁盘。其镜像不自动转换为 iPadOS。只有旧版的设备需要单独准备一次 Mini 固件。
+- 已安装 Mini 8 测试包的设备可用同签名 APK 覆盖更新。Android 包名为 `dev.idroid.mini8lab`，已下载的固件和数据可继续使用。
+- Mini 6 测试包 `dev.idroid.minilab` 与 iPhone 固件版 `dev.idroid.tablet` 可并存，各自使用独立镜像。
 
 ## 实机情况
 
-OPD2515 已显示原生 iPad 桌面，时间和日期位于左上角，电量位于右上角。桌面曾因显示模式切换超时重启。稳定 120 FPS、普通应用联网、所有小组件与应用兼容性仍在验证中。详见[平板实测记录](docs/tablet/OPD2515.md)。
+Mini 8 的固件读取器支持 OS Cryptex 的 SHA3-256 校验和 `arm64e_x1` 缓存文件。桌面启动、120 FPS 和应用兼容性的结果见[平板实测记录](docs/tablet/OPD2515.md)。
 
 ## 开发
 

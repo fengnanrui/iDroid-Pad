@@ -44,7 +44,7 @@ permissions:
 
 env:
   NDK_VERSION: 29.0.14206865
-  IPSW_URL: https://updates.cdn-apple.com/2026FallFCS/3817acb0-03ca-45b0-9e74-e37622c5d7a6/iPad_Fall_2021_27.2.1_24B156_Restore.ipsw
+  IPSW_URL: https://updates.cdn-apple.com/2026FallFCS/8da0c0d3-af9e-4eed-807e-c5f9edcc6a67/iPad19,1,iPad19,2_27.2.1_24B8156_Restore.ipsw
 
 jobs:
   build:
@@ -107,8 +107,8 @@ jobs:
       - name: go vet and test
         working-directory: tools/fwprep
         run: |
-          go vet ./...
-          go test ./...
+          sh with-apfs.sh vet ./...
+          sh with-apfs.sh test ./... github.com/blacktop/go-apfs
 
   local:
     needs: build
@@ -189,7 +189,7 @@ jobs:
           path: build/guest
       - name: Room for the firmware
         run: |
-          # The IPSW (11.1 GB) and the root made of it (22 GB) are there together.
+          # The IPSW (12.6 GB) and the root made of it (22 GB) are there together.
           df -h /
           mkdir -p "$IDROID_LOCAL_DIR"
           [ "$(df --output=avail -BG "$IDROID_LOCAL_DIR" | tail -1 | tr -dc 0-9)" -ge 40 ]

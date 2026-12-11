@@ -17,7 +17,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
-        android:label="平板视窗"
+        android:label="平板视窗 · Mini 8"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:extractNativeLibs="true"
@@ -43,7 +43,7 @@
             android:exported="true"
             android:label="@string/pick_ipa"
             android:theme="@android:style/Theme.Material.NoActionBar"
-            android:taskAffinity="dev.idroid.minilab.install"
+            android:taskAffinity="dev.idroid.mini8lab.install"
             android:excludeFromRecents="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -57,7 +57,7 @@
             android:exported="false"
             android:label="@string/settings_title"
             android:theme="@android:style/Theme.Material.NoActionBar"
-            android:taskAffinity="dev.idroid.minilab.settings"
+            android:taskAffinity="dev.idroid.mini8lab.settings"
             android:screenOrientation="fullUser" />
         <activity
             android:name=".SetupActivity"
@@ -67,7 +67,7 @@
         <!-- The logs' archives, to the app they are shared with (LogShare). -->
         <provider
             android:name=".LogProvider"
-            android:authorities="dev.idroid.minilab.logs"
+            android:authorities="dev.idroid.mini8lab.logs"
             android:exported="false"
             android:grantUriPermissions="true" />
         <service

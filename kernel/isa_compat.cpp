@@ -167,6 +167,96 @@ bool address_pac(mcontext_t& m, uint32_t insn) {
   return true;
 }
 
+// Preserve CPA2 address tags and encode overflow in the architectural poison bit.
+uint64_t checked_pointer(uint64_t base, uint64_t result, bool product_overflow) {
+  const bool poisoned = ((base >> 55) ^ (base >> 54)) & 1;
+  if (poisoned || (result >> 56) != (base >> 56) || product_overflow) {
+    constexpr uint64_t tag_and_sign = 0xff80000000000000ull;
+    constexpr uint64_t poison = 1ull << 54;
+    result = (result & ~(tag_and_sign | poison)) | (base & tag_and_sign);
+    if (!(base & (1ull << 55))) result |= poison;
+  }
+  return result;
+}
+
+// The guest uses the unsigned-address mode already used for ARM64e. Support the
+// additional address instructions of the ARM64e.x1 slice in that mode.
+bool x1_address(mcontext_t& m, uint32_t insn) {
+  const uint32_t auth = insn & ~0x400u;  // Ignore the A/B key bit in register forms.
+  if (auth == 0xdac1a3feu || auth == 0xdac183feu || auth == 0xdac18bfeu ||
+      auth == 0xdac1bbfeu || (auth & 0xfffffc1fu) == 0xdac1901eu ||
+      (insn & 0xffc0001fu) == 0xf380001fu) {
+    m.pc += 4;  // PAC or AUT, including the 171615 and PC-relative forms.
+    return true;
+  }
+  if ((insn & 0xffc0001fu) == 0x5500001fu ||
+      (auth & 0xffffffe0u) == 0xd65f0be0u) {  // RETA/B with the PC modifier.
+    const uint64_t target = m.regs[30];
+    if ((target & 3) || !vm::range_in_guest(target, 4)) return false;
+    m.pc = target;
+    return true;
+  }
+  const unsigned rn = (insn >> 5) & 31, rd = insn & 31, rm = (insn >> 16) & 31;
+  const uint64_t right = rm == 31 ? 0 : m.regs[rm];
+  if (const uint32_t op = insn & 0xffe0e000u; op == 0x9a002000u || op == 0xda002000u) {
+    const uint64_t base = rn == 31 ? m.sp : m.regs[rn];
+    const uint64_t offset = right << ((insn >> 10) & 7);
+    const uint64_t result = checked_pointer(base, op == 0x9a002000u ? base + offset : base - offset, false);
+    if (rd == 31) m.sp = result;
+    else m.regs[rd] = result;
+  } else if (const uint32_t mul = insn & 0xffe08000u; mul == 0x9b600000u || mul == 0x9b608000u) {
+    const unsigned ra = (insn >> 10) & 31;
+    const uint64_t base = ra == 31 ? 0 : m.regs[ra];
+    const int64_t left = rn == 31 ? 0 : std::bit_cast<int64_t>(m.regs[rn]);
+    const __int128 product = static_cast<__int128>(left) * std::bit_cast<int64_t>(right);
+    const uint64_t low = static_cast<uint64_t>(product);
+    const bool overflow = product != std::bit_cast<int64_t>(low);
+    const uint64_t result = checked_pointer(base, mul == 0x9b600000u ? base + low : base - low, overflow);
+    if (rd != 31) m.regs[rd] = result;
+  } else {
+    return false;
+  }
+  m.pc += 4;
+  return true;
+}
+
+// Common Short Sequence Compression instructions used by the A20 Pro binaries.
+bool cssc(mcontext_t& m, uint32_t insn) {
+  const bool wide = (insn >> 31) != 0;
+  const uint64_t sign = wide ? 1ull << 63 : 1ull << 31;
+  const uint64_t mask = wide ? UINT64_MAX : UINT32_MAX;
+  const unsigned rn = (insn >> 5) & 31, rd = insn & 31;
+  const uint64_t left = rn == 31 ? 0 : m.regs[rn] & mask;
+  uint64_t result;
+  if (const auto unary = insn & 0x7ffffc00u; unary == 0x5ac01800u) {
+    result = wide ? std::countr_zero(left) : std::countr_zero(static_cast<uint32_t>(left));
+  } else if (unary == 0x5ac01c00u) {
+    result = std::popcount(left);
+  } else if (unary == 0x5ac02000u) {
+    result = (left & sign) ? -left : left;
+  } else {
+    unsigned operation;
+    uint64_t right;
+    if ((insn & 0x7ff00000u) == 0x11c00000u) {
+      operation = (insn >> 18) & 3;
+      const unsigned immediate = (insn >> 10) & 0xff;
+      right = !(operation & 1) && (immediate & 0x80) ? (mask & ~0xffull) | immediate : immediate;
+    } else if ((insn & 0x7fe0f000u) == 0x1ac06000u) {
+      operation = (insn >> 10) & 3;
+      const unsigned rm = (insn >> 16) & 31;
+      right = rm == 31 ? 0 : m.regs[rm] & mask;
+    } else {
+      return false;
+    }
+    const uint64_t bias = operation & 1 ? 0 : sign;
+    const bool left_less = (left ^ bias) < (right ^ bias);
+    result = left_less == ((operation & 2) != 0) ? left : right;
+  }
+  if (rd != 31) m.regs[rd] = result & mask;
+  m.pc += 4;
+  return true;
+}
+
 // LDAPR{B,H}: a load-acquire, done as LDAR's stronger one. The shared cache's are LDAR
 // already where fwprep ran on a host without RCpc (tools/fwprep/cache.go); this is for the
 // rest (corecrypto, dyld, the programs).
@@ -213,10 +303,11 @@ void init() {
 }
 
 bool emulate(ucontext_t* uc) {
-  if (!g_jscvt && !g_address_pac && !g_generic_pac && !g_rcpc) return false;
   auto& m = uc->uc_mcontext;
   uint32_t insn;
   memcpy(&insn, reinterpret_cast<void*>(m.pc), sizeof insn);
+  if (x1_address(m, insn)) return true;
+  if (cssc(m, insn)) return true;
   if (g_jscvt && (insn & 0xfffffc00u) == 0x1e7e0000u)
     return jscvt(m, insn);
   if (g_generic_pac && (insn & 0xffe0fc00u) == 0x9ac03000u) {

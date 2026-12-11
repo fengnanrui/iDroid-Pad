@@ -122,7 +122,7 @@
     <string name="local_open">Open local IPSW</string>
     <string name="local_install">Preparing from local IPSW</string>
     <string name="local_cancel">Cancel preparation</string>
-    <string name="local_hint">Select the original iPad mini 6 (Wi-Fi) IPSW from local storage. Small Apple key requests may still be needed.</string>
+    <string name="local_hint">Select the original iPad mini (A20 Pro) (Wi-Fi) IPSW from local storage. Small Apple key requests may still be needed.</string>
 
 
     <!-- The settings (SettingsActivity), from a long press on the app's icon. -->

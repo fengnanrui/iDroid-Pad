@@ -16,7 +16,7 @@ import java.util.concurrent.LinkedBlockingQueue;
  * state come in, touches and button changes go out. Reconnects for as long as it runs.
  */
 final class PanelLink {
-    static final int PORT = 27142;
+    static final int PORT = 27242;
     private static final int FRAME = 0x42464449;  // 'IDFB'
     private static final int POWER = 0x57504449;  // 'IDPW'
     private static final int TOUCH = 0x43544449;  // 'IDTC'

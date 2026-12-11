@@ -5,8 +5,8 @@ deeper references under `docs/` and `gpu/` only when your task touches those are
 
 ## Project overview
 
-iDroid runs the user space of an unmodified iOS firmware (`iOS 27.2.1` / `24B156` for
-`iPad14,1`) natively on arm64 Android inside an ordinary app, without root or CPU
+iDroid runs the user space of an unmodified iOS firmware (`iOS 27.2.1` / `24B8156` for
+`iPad19,1`) natively on arm64 Android inside an ordinary app, without root or CPU
 emulation:
 
 - **`ikernel`** (`kernel/`, C++20) stands in for XNU, trapping guest `svc #0x80` via
@@ -50,7 +50,7 @@ emulation:
   Never commit anything under `work/` or `build/`.
 - **Android app execution model.** `app/` (`dev.idroid.panel`) is plain Java with no Gradle
   (`scripts/build-apk.sh`). The app itself can only execute binaries packaged as native
-  libraries (`lib/arm64/lib*.so`); however, `adb shell run-as dev.idroid.minilab` can execute
+  libraries (`lib/arm64/lib*.so`); however, `adb shell run-as dev.idroid.mini8lab` can execute
   binaries placed in `files/dev/` for fast iteration without rebuilding the APK.
 
 ## Repository map
@@ -75,7 +75,7 @@ emulation:
 
 Target selection: `ANDROID_SERIAL` selects the device (default `emulator-5554`).
 `IDROID_TARGET` selects where iOS lives (`shell` = `/data/local/tmp/idroid`, default;
-`app` = app data dir via `run-as dev.idroid.minilab` — runs tests in `files/dev/` beside a
+`app` = app data dir via `run-as dev.idroid.mini8lab` — runs tests in `files/dev/` beside a
 running app without killing it or rebuilding the APK; `local` = no device, this arm64 Linux
 machine with the firmware in `work/local/root`, for `run.sh`/`test-guest.sh`/`test-host.sh`).
 
