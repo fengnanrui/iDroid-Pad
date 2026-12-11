@@ -27,10 +27,20 @@
 #include "ipc.h"
 #include "log.h"
 #include "path.h"
+#include "shm.h"
 #include "signals.h"
 #include "vm.h"
 
 namespace idroid::iokit {
+namespace {
+std::atomic<bool>* g_panel_on;
+}
+
+void init_panel_power() {
+  // As iBoot leaves the display. All IOMobileFramebuffer clients see the same panel.
+  g_panel_on = new (shm::alloc(sizeof(*g_panel_on))) std::atomic<bool>(true);
+}
+
 static uint32_t panel_width = 1170, panel_height = 2532;
 void set_panel_size(uint32_t width, uint32_t height) {
   panel_width = width;
@@ -68,7 +78,6 @@ constexpr uint32_t kWrappedKeyMagic = 0x574b4449;  // 'IDKW': AppleKeyStore wrap
 
 // The built-in panel the framebuffer service reports (iPhone14,7).
 constexpr uint32_t kPanelPpi = 460;
-bool g_panel_on = true;  // as iBoot leaves it, showing the logo
 
 // ---- values (OSObject trees) ---------------------------------------------------------------
 
@@ -2016,11 +2025,12 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           float mm[2] = {panel_width * 25.4f / kPanelPpi, panel_height * 25.4f / kPanelPpi};
           memcpy(obytes.data(), mm, 8);
         } else if (selector == 12 && !scalars.empty()) {  // RequestPowerChange(on)
-          g_panel_on = scalars[0] != 0;
-          hostlink::power(g_panel_on);
-          if (!g_panel_on) swaps_blank();
+          const bool on = scalars[0] != 0;
+          g_panel_on->store(on, std::memory_order_release);
+          hostlink::power(on);
+          if (!on) swaps_blank();
         } else if (selector == 25 && scalar_out >= 1) {  // GetPowerState
-          oscal[0] = g_panel_on;
+          oscal[0] = g_panel_on->load(std::memory_order_acquire);
         } else if (selector == 4 && scalar_out >= 1) {  // SwapBegin -> swap id
           static uint32_t swap_id = 0;
           oscal[0] = ++swap_id;
