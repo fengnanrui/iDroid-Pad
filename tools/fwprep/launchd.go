@@ -476,6 +476,11 @@ func ownJobs(root string, lds map[string]any) bool {
 	want := installerJob()
 	changed := !reflect.DeepEqual(lds[installerJobKey], want)
 	lds[installerJobKey] = want
+	// Tablet 0.2 published Android interface indices. The upstream guest uses en0.
+	if _, exists := lds["/System/Library/LaunchDaemons/dev.idroid.network.plist"]; exists {
+		delete(lds, "/System/Library/LaunchDaemons/dev.idroid.network.plist")
+		changed = true
+	}
 	mdns, _ := lds[mdnsJobKey].(map[string]any)
 	services, _ := mdns["MachServices"].(map[string]any)
 	const service = "com.apple.dnssd.service"

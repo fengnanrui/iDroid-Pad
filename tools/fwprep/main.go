@@ -46,6 +46,11 @@ func main() {
 		err = dataCmd(os.Args[2:])
 	case "decrypt":
 		err = decryptCmd(os.Args[2:])
+	case "upgrade-v02":
+		if len(os.Args) != 3 {
+			usage()
+		}
+		err = upgradeV02(os.Args[2])
 	case "job":
 		err = jobCmd(os.Args[2:])
 	default:
@@ -60,6 +65,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage: fwprep install -firmware DIR -root DIR -ikernel PATH
+       fwprep upgrade-v02 ROOT
        fwprep ls IMAGE [PATH]
        fwprep extract IMAGE DEST [PATH]
        fwprep decrypt IMAGE.aea OUT

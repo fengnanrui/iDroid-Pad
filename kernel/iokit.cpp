@@ -31,6 +31,12 @@
 #include "vm.h"
 
 namespace idroid::iokit {
+static uint32_t panel_width = 1170, panel_height = 2532;
+void set_panel_size(uint32_t width, uint32_t height) {
+  panel_width = width;
+  panel_height = height;
+}
+
 namespace {
 
 // Whether this process has met `key` before: for a diagnostic that says the same thing each
@@ -61,7 +67,7 @@ constexpr int32_t kIOReturnNoSpace = static_cast<int32_t>(0xe00002db);
 constexpr uint32_t kWrappedKeyMagic = 0x574b4449;  // 'IDKW': AppleKeyStore wrapped keys
 
 // The built-in panel the framebuffer service reports (iPhone14,7).
-constexpr uint32_t kPanelWidth = 1170, kPanelHeight = 2532, kPanelPpi = 460;
+constexpr uint32_t kPanelPpi = 460;
 bool g_panel_on = true;  // as iBoot leaves it, showing the logo
 
 // ---- values (OSObject trees) ---------------------------------------------------------------
@@ -958,7 +964,10 @@ void present(uint32_t swap_id, uint32_t surface_id, bool by_host = false, bool* 
       return;
     }
     uint32_t w = static_cast<uint32_t>(lay.width), h = static_cast<uint32_t>(lay.height);
-    if (!w || !h || w > 8192 || h > 8192 || lay.bytes_per_element != 4) {
+    const uint64_t offset = lay.plane_count ? lay.planes[0].offset : 0;
+    const uint64_t stride = lay.plane_count ? lay.planes[0].bytes_per_row : lay.bytes_per_row;
+    if (!w || !h || w > 8192 || h > 8192 || lay.bytes_per_element != 4 ||
+        stride < uint64_t(w) * 4 || offset > lay.alloc_size || h > (lay.alloc_size - offset) / stride) {
       ILOG(kMissing, "framebuffer: swap %u surface %u is %ux%u with %u bytes per element", swap_id, surface_id, w, h,
            lay.bytes_per_element);
       iosurface::unhold(surface_id);
@@ -969,7 +978,7 @@ void present(uint32_t swap_id, uint32_t surface_id, bool by_host = false, bool* 
       std::lock_guard<std::mutex> hold(g_front.lock);
       old = g_front.id;
       g_front.id = surface_id;
-      g_front.picture = {static_cast<const uint8_t*>(base), w, h, lay.bytes_per_row};
+      g_front.picture = {static_cast<const uint8_t*>(base) + offset, w, h, stride, lay.pixel_format};
     }
     if (old) iosurface::unhold(old);
   }
@@ -1326,7 +1335,7 @@ void touch_from_host(HidService& d, uint32_t finger, uint32_t phase, float x, fl
   // A contact that begins at the rim of the sensor is a finger coming in over the edge
   // of the glass; the sensor says so, and edge swipes (Home, Control Center, back) are
   // only recognized for touches that began that way. 2 mm of the panel count as the rim.
-  constexpr float kRimX = 2.0f / 25.4f * kPanelPpi / kPanelWidth, kRimY = 2.0f / 25.4f * kPanelPpi / kPanelHeight;
+  const float kRimX = 2.0f / 25.4f * kPanelPpi / panel_width, kRimY = 2.0f / 25.4f * kPanelPpi / panel_height;
   // The sensor keeps saying so for every report of that contact, to its lift: UIKit's edge pan
   // recognizers read the flag from each sample, and one that needs some travel before it
   // begins (the Home gesture from the bottom edge) fails on moves without it.
@@ -1990,12 +1999,12 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         // The panel of iPhone14,7: 1170 x 2532 at 460 ppi. Everything else answers
         // success with zeros.
         if (selector == 8 && scalar_out >= 2) {  // GetDisplaySize
-          oscal[0] = kPanelWidth;
-          oscal[1] = kPanelHeight;
+          oscal[0] = panel_width;
+          oscal[1] = panel_height;
         } else if (selector == 28 && scalar_out >= 1) {  // GetDotPitch
           oscal[0] = kPanelPpi;
         } else if (selector == 29 && inband_out >= 8) {  // GetDisplayArea: mm, two floats
-          float mm[2] = {kPanelWidth * 25.4f / kPanelPpi, kPanelHeight * 25.4f / kPanelPpi};
+          float mm[2] = {panel_width * 25.4f / kPanelPpi, panel_height * 25.4f / kPanelPpi};
           memcpy(obytes.data(), mm, 8);
         } else if (selector == 12 && !scalars.empty()) {  // RequestPowerChange(on)
           g_panel_on = scalars[0] != 0;

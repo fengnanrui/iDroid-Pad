@@ -25,8 +25,13 @@ if [ -z "$VERSION_CODE" ]; then
 fi
 rm -rf "$O" && mkdir -p "$O/classes" "$O/dex" "$O/gen"
 "$BT/aapt2" compile --dir app/res -o "$O/res.zip"
-"$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
-  --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$O/res.zip"
+"$BT/aapt2" link --debug-mode --rename-manifest-package dev.idroid.tablet -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
+  --version-code "${VERSION_CODE:-3}" --version-name "${VERSION_NAME:-0.3}" "$O/res.zip"
+scripts/build-pad-camera.sh
+mkdir -p "$O/assets/camera"
+cp -R build/guest-camera/Payload "$O/assets/camera/"
+shasum -a 256 build/guest-camera/Payload/PadCamera.app/PadCamera | cut -d' ' -f1 > "$O/assets/pad-camera.sha256"
+(cd "$O" && zip -qr base.apk assets/camera assets/pad-camera.sha256)
 javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/classes" $(find app/src "$O/gen" -name '*.java')
 "$BT/d8" --lib "$JAR" --min-api 26 --output "$O/dex" $(find "$O/classes" -name '*.class')
 (cd "$O/dex" && zip -q -j ../base.apk classes.dex)
@@ -44,13 +49,14 @@ CC="$NDK/toolchains/llvm/prebuilt/$(ls "$NDK/toolchains/llvm/prebuilt" | head -1
 # host, its library and the library's compile helper, programs named as libraries like
 # ikernel, without their debug information; and iOS's side, the Metal bundle, as assets
 # the app puts into the root (app/src/.../Gpu.java).
-if [ -f build/gpu/host/bin/gpu-host ] && [ -d build/gpu/bundle/reims-graphics.bundle ]; then
+GPU_ARTIFACTS="${IDROID_GPU_ARTIFACTS:-build/gpu}"
+if [ -f "$GPU_ARTIFACTS"/host/bin/gpu-host ] && [ -d "$GPU_ARTIFACTS"/bundle/reims-graphics.bundle ]; then
   STRIP="$(dirname "$CC")/llvm-strip"
-  "$STRIP" -o "$O/lib/arm64-v8a/libgpuhost.so" build/gpu/host/bin/gpu-host
-  "$STRIP" -o "$O/lib/arm64-v8a/libreims_vgpu.so" build/gpu/host/lib/libreims_vgpu.so
-  "$STRIP" -o "$O/lib/arm64-v8a/libreims_vgpu_compile.so" build/gpu/host/bin/reims-vgpu-compile
+  "$STRIP" -o "$O/lib/arm64-v8a/libgpuhost.so" "$GPU_ARTIFACTS"/host/bin/gpu-host
+  "$STRIP" -o "$O/lib/arm64-v8a/libreims_vgpu.so" "$GPU_ARTIFACTS"/host/lib/libreims_vgpu.so
+  "$STRIP" -o "$O/lib/arm64-v8a/libreims_vgpu_compile.so" "$GPU_ARTIFACTS"/host/bin/reims-vgpu-compile
   mkdir -p "$O/assets/gpu"
-  cp -R build/gpu/bundle/reims-graphics.bundle "$O/assets/gpu/"
+  cp -R "$GPU_ARTIFACTS"/bundle/reims-graphics.bundle "$O/assets/gpu/"
   (cd "$O" && zip -q -r base.apk lib/arm64-v8a/libgpuhost.so lib/arm64-v8a/libreims_vgpu.so \
     lib/arm64-v8a/libreims_vgpu_compile.so assets/gpu)
   # Turnip and what loads it (scripts/build-gpu.sh driver), which the host takes where the
@@ -76,7 +82,8 @@ if command -v go >/dev/null; then
   MODS="$(go env GOMODCACHE)"
   mkdir -p "$O/assets"
   {
-    echo "== Go $(go env GOVERSION)"; cat "$(go env GOROOT)/LICENSE"; echo
+    license="$(go env GOROOT)/LICENSE"; [ -f "$license" ] || license="$(go env GOROOT)/../LICENSE"
+    echo "== Go $(go env GOVERSION)"; cat "$license"; echo
     go version -m build/android/fwprep | awk '$1 == "dep" { print $2, $3 }' | while read -r mod ver; do
       dir="$MODS/$(echo "$mod" | sed 's/[A-Z]/!&/g' | tr 'A-Z' 'a-z')@$ver"
       lic="$(ls "$dir"/LICENSE* "$dir"/LICENCE* "$dir"/COPYING* "$dir"/UNLICENSE* 2>/dev/null | head -1)"
@@ -104,7 +111,18 @@ if [ -f build/guest-audio/iDroidAudio.driver/iDroidAudio ]; then
 else
   echo "build-apk.sh: no build/guest-audio: iOS will have no sound device"
 fi
+
+# The app installer's daemon (scripts/build-installer.sh), put into the root at every boot
+# with its launchd job (GuestFiles; the job needs libfwprep.so, below).
+if [ -f build/guest-installer/idroid-installd ]; then
+  mkdir -p "$O/assets/installer"
+  cp build/guest-installer/idroid-installd "$O/assets/installer/"
+  (cd "$O" && zip -q -r base.apk assets/installer)
+else
+  echo "build-apk.sh: no build/guest-installer: IPA files cannot be installed"
+fi
 # GuestFiles installs the bundled daemons in /usr/libexec and registers their jobs.
+scripts/build-dns.sh
 mkdir -p "$O/assets/daemons"
 for daemon in build/guest-installer/idroid-installd build/guest-dns/idroid-dns; do
   if [ -f "$daemon" ]; then

@@ -12,6 +12,7 @@
 #include <android/surface_control.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <jni.h>
 #include <poll.h>
 #include <pthread.h>
@@ -99,16 +100,51 @@ struct Shown {
   struct Layer* layer;  // held
 };
 
+// Android 16 can associate a release directly with the buffer it retires,
+// including a frame superseded before presentation or removed with its layer.
+typedef void (*SetBufferRelease)(ASurfaceTransaction*, ASurfaceControl*, AHardwareBuffer*,
+                                 int, void*, ASurfaceTransaction_OnBufferRelease);
+static SetBufferRelease g_set_buffer_release;
+struct BufferRelease { int connection; uint32_t seq; int accepts_fence; };
+
+static int released(int fence) {
+  if (fence < 0) return 1;
+  struct pollfd ready = {fence, POLLIN, 0};
+  int rc;
+  do rc = poll(&ready, 1, -1); while (rc < 0 && errno == EINTR);
+  close(fence);
+  return rc == 1 && (ready.revents & (POLLIN | POLLERR));
+}
+
+static void on_buffer_release(void* context, int fence) {
+  struct BufferRelease* notice = context;
+  if (fence >= 0 && notice->accepts_fence) {
+    // The compositor callback must not wait for scanout. The host's image reader
+    // passes this fence to the producer before it can draw into the buffer again.
+    struct DisplayPacket p = {kDisplayReleased, notice->seq, 1, 0, 0};
+    struct iovec bytes = {&p, sizeof p};
+    union { struct cmsghdr align; char data[CMSG_SPACE(sizeof(int))]; } control = {0};
+    struct msghdr msg = {.msg_iov = &bytes, .msg_iovlen = 1, .msg_control = control.data,
+                         .msg_controllen = sizeof control.data};
+    struct cmsghdr* c = CMSG_FIRSTHDR(&msg);
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type = SCM_RIGHTS;
+    c->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(c), &fence, sizeof fence);
+    ssize_t sent;
+    do sent = sendmsg(notice->connection, &msg, MSG_NOSIGNAL); while (sent < 0 && errno == EINTR);
+    close(fence);
+  } else if (released(fence)) send_released(notice->connection, notice->seq);
+  close(notice->connection);
+  free(notice);
+}
+
 static void on_complete(void* context, ASurfaceTransactionStats* stats) {
   struct Shown* shown = context;
   int fence = ASurfaceTransactionStats_getPreviousReleaseFenceFd(stats, shown->layer->control);
-  if (fence >= 0) {
-    struct pollfd p = {fence, POLLIN, 0};
-    poll(&p, 1, 1000);
-    close(fence);
-  }
+  int ready = released(fence);
   pthread_mutex_lock(&g_lock);
-  if (shown->replaced && shown->generation == g_generation && g_client >= 0)
+  if (ready && shown->replaced && shown->generation == g_generation && g_client >= 0)
     send_released(g_client, shown->replaced_seq);
   layer_drop(shown->layer);
   pthread_mutex_unlock(&g_lock);
@@ -124,7 +160,7 @@ static void set_shown(ASurfaceTransaction* t) {
 }
 
 // Places the layer and shows or hides it (g_lock held). With a buffer, a frame of it.
-static void apply(AHardwareBuffer* buffer, uint32_t width, uint32_t height, int fence, uint32_t seq) {
+static void apply(AHardwareBuffer* buffer, uint32_t width, uint32_t height, int fence, uint32_t seq, int accepts_fence) {
   if (!g_layer) {
     if (fence >= 0) close(fence);
     if (buffer && g_client >= 0) send_released(g_client, seq);
@@ -132,19 +168,35 @@ static void apply(AHardwareBuffer* buffer, uint32_t width, uint32_t height, int 
   }
   ASurfaceTransaction* t = ASurfaceTransaction_create();
   if (buffer) {
-    ASurfaceTransaction_setBuffer(t, g_layer->control, buffer, fence);
+    if (g_set_buffer_release) {
+      struct BufferRelease* notice = malloc(sizeof *notice);
+      int connection = notice ? fcntl(g_client, F_DUPFD_CLOEXEC, 0) : -1;
+      if (connection < 0) {
+        free(notice);
+        if (fence >= 0) close(fence);
+        send_released(g_client, seq);
+        ASurfaceTransaction_delete(t);
+        return;
+      }
+      notice->connection = connection;
+      notice->seq = seq;
+      notice->accepts_fence = accepts_fence;
+      g_set_buffer_release(t, g_layer->control, buffer, fence, notice, on_buffer_release);
+    } else {
+      ASurfaceTransaction_setBuffer(t, g_layer->control, buffer, fence);
+      struct Shown* shown = calloc(1, sizeof *shown);
+      shown->generation = g_generation;
+      shown->replaced = g_on_screen;
+      shown->replaced_seq = g_on_screen_seq;
+      shown->layer = g_layer;
+      ++g_layer->holds;
+      ASurfaceTransaction_setOnComplete(t, shown, on_complete);
+    }
     ASurfaceTransaction_setBufferTransparency(t, g_layer->control, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
     ARect source = {0, 0, (int32_t)width, (int32_t)height};
     ARect dest = {g_left, g_top, g_left + g_width, g_top + g_height};
     if (g_width > 0 && g_height > 0)
       ASurfaceTransaction_setGeometry(t, g_layer->control, &source, &dest, ANATIVEWINDOW_TRANSFORM_IDENTITY);
-    struct Shown* shown = calloc(1, sizeof *shown);
-    shown->generation = g_generation;
-    shown->replaced = g_on_screen;
-    shown->replaced_seq = g_on_screen_seq;
-    shown->layer = g_layer;
-    ++g_layer->holds;
-    ASurfaceTransaction_setOnComplete(t, shown, on_complete);
     g_on_screen = 1;
     g_on_screen_seq = seq;
     g_frame_width = width, g_frame_height = height;
@@ -215,7 +267,7 @@ static void serve(int fd) {
         if (g_buffers[i].buffer && g_buffers[i].id == id) b = &g_buffers[i];
       if (b) {
         ++g_frames;
-        apply(b->buffer, b->width, b->height, fence, p.c);
+        apply(b->buffer, b->width, b->height, fence, p.c, (p.d & 2u) != 0);
       } else {
         if (fence >= 0) close(fence);
         send_released(fd, p.c);
@@ -231,7 +283,7 @@ static void serve(int fd) {
   ++g_generation;
   g_on_screen = 0;
   forget_buffers();
-  apply(NULL, 0, 0, -1, 0);  // the layer hides: what is under it shows
+  apply(NULL, 0, 0, -1, 0, 0);  // the layer hides: what is under it shows
   pthread_mutex_unlock(&g_lock);
   close(fd);
   LOGI("display link: the host is gone");
@@ -278,11 +330,12 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
   }
   g_rate_set = 0;  // a new layer has no rate yet
   // The frame that was on the old layer went with it.
-  if (g_on_screen && g_client >= 0) send_released(g_client, g_on_screen_seq);
+  if (!g_set_buffer_release && g_on_screen && g_client >= 0) send_released(g_client, g_on_screen_seq);
   g_on_screen = 0;
   send_showing();
   if (!g_started) {
     g_started = 1;
+    g_set_buffer_release = (SetBufferRelease)dlsym(RTLD_DEFAULT, "ASurfaceTransaction_setBufferWithRelease");
     pthread_t t;
     pthread_attr_t attr;
     pthread_attr_init(&attr);

@@ -3,6 +3,8 @@
     package="dev.idroid.panel">
     <!-- No versionCode or versionName here: scripts/build-apk.sh takes them from git. -->
 
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
     <!-- The panel link is a TCP socket on the loopback interface. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -15,7 +17,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
-        android:label="iDroid"
+        android:label="平板视窗"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:extractNativeLibs="true"
@@ -23,6 +25,7 @@
         android:theme="@style/Panel">
         <activity
             android:name=".MainActivity"
+            android:launchMode="singleTop"
             android:exported="true"
             android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation">
@@ -32,6 +35,20 @@
             </intent-filter>
             <!-- A long press on the app's icon: the settings. -->
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+        </activity>
+        <activity android:name=".CaptureActivity" android:screenOrientation="portrait" android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
+            android:name=".PickIpaActivity"
+            android:exported="true"
+            android:label="@string/pick_ipa"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:taskAffinity="dev.idroid.tablet.install"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
         </activity>
         <!-- The settings, in a task of their own: opening them from the launcher's shortcut
              (which clears the task it starts in) leaves iOS's task as it is. -->
@@ -50,7 +67,7 @@
         <!-- The logs' archives, to the app they are shared with (LogShare). -->
         <provider
             android:name=".LogProvider"
-            android:authorities="dev.idroid.panel.logs"
+            android:authorities="dev.idroid.tablet.logs"
             android:exported="false"
             android:grantUriPermissions="true" />
         <service

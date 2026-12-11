@@ -64,6 +64,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private static final long QUIET_MS = 300, MOVING_MS = 1500, NO_FRAMES_MS = 3000;
 
     private final Object lock = new Object();
+    private float gpuAspect = Gpu.testedTablet() ? 1600f / 2560f : 0f;
     private Bitmap frame;              // guarded by lock
     private boolean surfaceReady;      // guarded by lock
     private volatile boolean panelOn = true;
@@ -103,6 +104,14 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     PanelView(Context context) {
         super(context);
+        java.util.List<String> args = Kernel.lines(new java.io.File(context.getFilesDir(), "gpu-host.args"));
+        int mode = args.indexOf("--mode");
+        if (mode >= 0 && mode + 1 < args.size()) {
+            try {
+                android.util.Size size = android.util.Size.parseSize(args.get(mode + 1));
+                if (size.getWidth() > 0 && size.getHeight() > 0) gpuAspect = (float) size.getWidth() / size.getHeight();
+            } catch (NumberFormatException ignored) { }
+        }
         getHolder().addCallback(this);
         textPaint.setColor(Color.LTGRAY);
         textPaint.setTextAlign(Paint.Align.CENTER);
@@ -204,6 +213,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         synchronized (lock) {
             if (frame != null) aspect = (float) frame.getWidth() / frame.getHeight();
         }
+        if (gpuAspect > 0) aspect = gpuAspect;
         float w = Math.min(width, height * aspect), h = w / aspect;
         float left = (width - w) / 2, top = (height - h) / 2;
         synchronized (lock) {
@@ -390,6 +400,11 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     public void onConnection(PanelLink source, boolean isConnected) {
+        // Keep socket transitions ordered with MotionEvent delivery and finger-slot reuse.
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            post(() -> onConnection(source, isConnected));
+            return;
+        }
         synchronized (lock) {
             if (link != source) return;
             long now = SystemClock.uptimeMillis();
@@ -430,7 +445,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (pointerOfFinger[f] == pointerId) return f;
         if (assign)
             for (int f = 0; f < MAX_FINGERS; ++f)
-                if (pointerOfFinger[f] < 0) {
+                if (pointerOfFinger[f] == -1) {
                     pointerOfFinger[f] = pointerId;
                     return f;
                 }
@@ -460,7 +475,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     // iOS has no back key: its back is the swipe in from the left edge (a navigation stack
     // pops, Safari goes back a page). Android's back gesture from the left edge becomes that
     // swipe as it happens (MainActivity passes on the system's progress), so the page follows
-    // the finger. A back with no gesture to follow (the button) does nothing.
+    // the finger. A back button or right-edge back goes Home.
 
     /** A finger slot held by the back swipe, not by a pointer. */
     private static final int SYNTHETIC = -2;
@@ -468,6 +483,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private static final float BACK_COMMIT_X = 0.6f;
     private static final int BACK_END_STEPS = 4;
     private static final long BACK_END_STEP_MS = 12;
+    private boolean homeSwipe;
+    private float homeStartX, homeStartY;
     private int backFinger = -1;       // main thread: the slot of the swipe under way
     private boolean backEnding;        // main thread: it is moving to its end
     private float backX, backY;        // where it is on the panel, 0..1
@@ -575,6 +592,21 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             }
             return true;
         }
+        // Android reserves the outer bottom edge for its launcher. Accept a swipe
+        // from just above it around the guest Home indicator as well. Normal taps,
+        // horizontal gestures, and multi-finger gestures keep their usual meaning.
+        float density = getResources().getDisplayMetrics().density;
+        if (action == MotionEvent.ACTION_DOWN) {
+            homeStartX = e.getX();
+            homeStartY = e.getY();
+            synchronized (lock) {
+                float bottom = screen.bottom - homeStartY;
+                homeSwipe = bottom > 16 * density && bottom <= 48 * density
+                        && Math.abs(homeStartX - screen.centerX()) < 64 * density;
+            }
+        } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
+            homeSwipe = false;
+        }
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
@@ -604,7 +636,15 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 if (f >= 0) {
                     send(timeOf(e), f, PanelLink.UP, e.getX(i), e.getY(i));
                     pointerOfFinger[f] = -1;
+                    if (action == MotionEvent.ACTION_UP && homeSwipe) {
+                        float rise = homeStartY - e.getY(i);
+                        if (rise >= 48 * density && Math.abs(e.getX(i) - homeStartX) < rise / 2) {
+                            link.key(PanelLink.USAGE_HOME, true);
+                            link.key(PanelLink.USAGE_HOME, false);
+                        }
+                    }
                 }
+                homeSwipe = false;
                 break;
             }
             case MotionEvent.ACTION_CANCEL:

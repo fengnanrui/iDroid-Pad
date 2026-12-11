@@ -1,3 +1,7 @@
+# 平板视窗 · iDroid-Pad
+
+本仓库基于 [tiann/iDroid](https://github.com/tiann/iDroid)，维护安卓平板上的显示、手势和保留固件升级。参见[平板屏幕实测与已知限制](docs/tablet/OPD2515.md)。
+
 <p align="center">
   <img src="assets/idroid-logo.svg" alt="iDroid" width="96" height="96">
 </p>

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include "signals.h"
 #include "hostlink.h"
 
@@ -146,8 +147,23 @@ uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height) {
   const uint8x16_t kAlpha = {0, 0, 0, 0xff, 0, 0, 0, 0xff, 0, 0, 0, 0xff, 0, 0, 0, 0xff};
 #endif
   for (uint32_t y = 0; y < p.height; ++y) {
-    const uint8_t* s = p.bgra + y * p.bytes_per_row;
+    const uint8_t* s = p.pixels + y * p.bytes_per_row;
     uint32_t x = 0;
+    // The colour plane of b3a8 and w30r packs B, G, R from the low bits up.
+    // Codes 384 and 895 represent the black and white points of the SDR panel link.
+    if (p.pixel_format == 0x62336138 || p.pixel_format == 0x77333072) {
+      for (; x < p.width; ++x, s += 4, d += 4) {
+        uint32_t word;
+        memcpy(&word, s, sizeof word);
+        h0 = (h0 ^ word) * kPrime;
+        for (int c = 0; c < 3; ++c) {
+          int value = int((word >> (20 - c * 10)) & 1023) - 384;
+          d[c] = (std::clamp(value, 0, 511) * 255 + 255) / 511;
+        }
+        d[3] = 255;
+      }
+      continue;
+    }
 #ifdef __aarch64__
     for (; x + 16 <= p.width; x += 16, s += 64, d += 64) {
       uint8x16_t v0 = vld1q_u8(s);

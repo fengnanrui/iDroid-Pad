@@ -27,6 +27,7 @@ public final class MainActivity extends Activity {
     private AudioLink sound;
     private PanelView panel;
     private HomeReady homeReady;
+    private TabletCamera camera;
     private final Runnable reapplyImmersive = () -> {
         if (!hasWindowFocus() || isFinishing() || isInMultiWindowMode()) return;
         if (Build.VERSION.SDK_INT >= 30 && !shouldRehideSystemBarsApi30()) return;
@@ -52,6 +53,7 @@ public final class MainActivity extends Activity {
         link = new PanelLink(panel);
         panel.setLink(link);
         homeReady = new HomeReady(this, panel);
+        camera = new TabletCamera(this);
         setContentView(panel);
         if (Build.VERSION.SDK_INT >= 30) installImmersiveInsetsListener();
         applyImmersiveMode();
@@ -62,14 +64,25 @@ public final class MainActivity extends Activity {
     }
 
     @Override
+    protected void onActivityResult(int request, int result, android.content.Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == TabletCamera.REQUEST && camera != null) camera.result(result);
+    }
+
+    @Override
     protected void onNewIntent(android.content.Intent intent) {
         super.onNewIntent(intent);
         Installer.handle(this, intent);
     }
 
-    /** A back with no gesture to follow: nothing on iOS; with no iOS on the panel, out of the app. */
+    /** A right-edge back or back button takes the guest Home. A left-edge swipe still navigates back. */
     private void backWithoutGesture() {
-        if (!panel.showsIos()) moveTaskToBack(true);
+        if (panel.showsIos()) {
+            link.key(PanelLink.USAGE_HOME, true);
+            link.key(PanelLink.USAGE_HOME, false);
+        } else {
+            moveTaskToBack(true);
+        }
     }
 
     /**
@@ -231,6 +244,9 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        if (camera == null) return;
+        camera.start();
+        camera.recover();
         final android.content.Context app = getApplicationContext();
         new Thread(() -> {  // (it looks for a running system over the network first)
             boolean first = Setup.firstBoot(app);  // before the boot: it makes what tells
@@ -248,6 +264,8 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        if (camera == null) { super.onStop(); return; }
+        camera.stop();
         sound.stop();
         link.stop();
         homeReady.stop();

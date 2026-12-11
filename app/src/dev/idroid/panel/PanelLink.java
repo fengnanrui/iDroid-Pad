@@ -26,7 +26,7 @@ final class PanelLink {
 
     static final int DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3;
     /** HID consumer page usages of the phone's buttons. */
-    static final int USAGE_POWER = 0x30, USAGE_VOLUME_UP = 0xE9, USAGE_VOLUME_DOWN = 0xEA;
+    static final int USAGE_POWER = 0x30, USAGE_HOME = 0x40, USAGE_VOLUME_UP = 0xE9, USAGE_VOLUME_DOWN = 0xEA;
 
     interface Listener {
         /** A frame: width * height RGBA pixels in `pixels` (valid until the call returns). */
@@ -70,11 +70,12 @@ final class PanelLink {
      * 0: now, as the server gets it.
      */
     synchronized void touch(long nanos, int finger, int phase, float x, float y) {
-        if (nanos != touchTime) {
-            touchTime = nanos;
-            send(packet(TIME).putLong(nanos).putLong(0));
-        }
-        send(packet(TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y));
+        if (socket == null) return;
+        boolean stamp = nanos != touchTime;
+        ByteBuffer data = ByteBuffer.allocate(stamp ? 40 : 20).order(ByteOrder.LITTLE_ENDIAN);
+        if (stamp) data.putInt(TIME).putLong(nanos).putLong(0);
+        touchTime = nanos;
+        send(data.putInt(TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y));
     }
 
     void key(int usage, boolean down) {

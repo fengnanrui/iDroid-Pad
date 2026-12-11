@@ -21,19 +21,44 @@ import java.util.zip.ZipFile;
  * This project's own files for iOS's side that the package carries as assets and puts into
  * the root at every boot, so that they are always of the package's build: the speaker's
  * driver (guest/audio, scripts/build-audio.sh), which scripts/install-audio.sh puts there
- * from a computer, and the installer and DNS daemons with their launchd jobs.
- * The app also installs the managed preference for an 8-bit framebuffer.
+ * from a computer, and the app installer's daemon (guest/installer, scripts/build-installer.sh;
+ * scripts/install-installer.sh), with its launchd job; and the managed preference for an
+ * 8-bit framebuffer, in a Data volume made without it.
  */
 final class GuestFiles {
     private static final String TAG = "iDroid";
 
     private GuestFiles() { }
 
+    static boolean upgradeV02(Context c, File root) {
+        File marker = new File(root, ".pad-prepared-v02");
+        if (marker.isFile()) return true;
+        try {
+            Process p = new ProcessBuilder(c.getApplicationInfo().nativeLibraryDir + "/libfwprep.so",
+                    "upgrade-v02", root.getPath()).redirectErrorStream(true)
+                    .redirectOutput(new File(root.getParentFile(), "upgrade-v02.log")).start();
+            if (!p.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                return false;
+            }
+            if (p.exitValue() != 0) {
+                Log.e(TAG, "Firmware update failed. See files/upgrade-v02.log");
+                return false;
+            }
+            return marker.createNewFile() || marker.isFile();
+        } catch (IOException e) {
+            Log.e(TAG, "Cannot upgrade the prepared firmware", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return false;
+    }
+
     static void install(Context c, File root) {
         copy(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
         copy(c, "assets/daemons/", new File(root, "usr/libexec"));
         daemonJobs(c, root);
-        shallowFramebuffer(root);
+        stageCamera(c, root);
         registry(c, root);
     }
 
@@ -63,32 +88,23 @@ final class GuestFiles {
         }
     }
 
-    /**
-     * Core Animation composites into an 8-bit framebuffer: a managed preference of the user,
-     * CAEnableDeepFramebuffer false, which `fwprep data` writes into a Data volume it makes, and
-     * this into one made before. Without it the firmware's display (extended colour) gets a
-     * deep framebuffer, RGB10A8_2P_XR10 with its alpha in a plane of its own, whose pipelines
-     * read that plane in place, which a GPU without VK_EXT_attachment_feedback_loop_layout
-     * cannot (backboardd aborts), and whose 10-bit words the display shows as 8-bit ones.
-     * A file there with the key is left as it is.
-     */
-    private static void shallowFramebuffer(File root) {
-        File f = new File(root, "private/var/Managed Preferences/mobile/.GlobalPreferences.plist");
-        String key = "CAEnableDeepFramebuffer";
-        try {
-            if (f.exists() && new String(readAll(f), java.nio.charset.StandardCharsets.ISO_8859_1).contains(key)) return;
-            if (!f.getParentFile().isDirectory() && !f.getParentFile().mkdirs()) throw new IOException("no " + f.getParent());
-            String plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-                    + "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-                    + "<plist version=\"1.0\">\n<dict>\n\t<key>" + key + "</key>\n\t<false/>\n</dict>\n</plist>\n";
-            File fresh = new File(f.getPath() + ".new");
-            try (OutputStream out = new FileOutputStream(fresh)) {
-                out.write(plist.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            }
-            fresh.setReadable(true, false);
-            if (!fresh.renameTo(f)) throw new IOException("cannot put " + f + " in place");
-        } catch (IOException e) {
-            Log.w(TAG, "cannot set the framebuffer's depth", e);
+    private static void stageCamera(Context c, File root) {
+        File inbox = new File(root, "private/var/mobile/Media/iDroidInbox");
+        String version;
+        try (InputStream in = c.getAssets().open("pad-camera.sha256")) {
+            version = new String(readAll(in), java.nio.charset.StandardCharsets.US_ASCII).trim();
+        } catch (IOException error) {
+            Log.w(TAG, "camera version unavailable", error);
+            return;
+        }
+        if (!version.matches("[0-9a-f]{64}")) return;
+        File marker = new File(root, "private/var/mobile/Media/.idroid-pad-camera-" + version);
+        if (marker.exists()) return;
+        File part = new File(inbox, "pad-camera.part"), ready = new File(inbox, "pad-camera");
+        if (!ready.exists() && copy(c, "assets/camera/", part) == 0) return;
+        if (ready.exists() || part.renameTo(ready)) {
+            try { marker.createNewFile(); }
+            catch (IOException e) { Log.w(TAG, "cannot mark camera staging", e); }
         }
     }
 
@@ -102,7 +118,7 @@ final class GuestFiles {
         try {
             File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
             if (!fwprep.exists()) {
-                Log.w(TAG, "no fwprep in this build: cannot register guest daemons");
+                Log.w(TAG, "no fwprep in this build: no app installer");
                 return;
             }
             Process p = new ProcessBuilder(fwprep.getPath(), "job", "-root", root.getPath())
@@ -112,7 +128,7 @@ final class GuestFiles {
             if (!p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) p.destroy();
             else if (p.exitValue() != 0) Log.w(TAG, "fwprep job failed (files/fwprep-job.log)");
         } catch (IOException e) {
-            Log.w(TAG, "cannot register guest daemons", e);
+            Log.w(TAG, "cannot add the installer's job", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

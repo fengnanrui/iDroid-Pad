@@ -87,14 +87,14 @@ final class BatteryLink {
         int cycles = Build.VERSION.SDK_INT >= 34 ? i.getIntExtra(BatteryManager.EXTRA_CYCLE_COUNT, -1) : -1;
         ByteBuffer b = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN);
         b.putInt(MAGIC);
-        b.putInt(percent);
-        b.putInt(status);
+        b.putInt(Gpu.testedTablet() ? 100 : percent);
+        b.putInt(Gpu.testedTablet() ? BatteryManager.BATTERY_STATUS_FULL : status);
         b.putInt(i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0));
         b.putInt(i.getBooleanExtra(BatteryManager.EXTRA_PRESENT, true) ? 1 : 0);
         b.putInt(i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0));
         b.putInt(i.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0));
-        b.putInt(current);
-        b.putInt(charge);
+        b.putInt(Gpu.testedTablet() ? 0 : current);
+        b.putInt(Gpu.testedTablet() ? -1 : charge);
         b.putInt(cycles);
         synchronized (lock) {
             last = b.array();

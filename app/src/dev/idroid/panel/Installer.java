@@ -109,6 +109,10 @@ final class Installer {
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
                 any = true;
                 if (!e.getName().startsWith("Payload/")) continue;  // iTunesMetadata, SwiftSupport, Symbols
+                // macOS may include AppleDouble metadata such as Payload/._Demo.app.
+                // Only real bundles belong in the guest installer's Payload directory.
+                if (!e.isDirectory() && e.getName().startsWith("Payload/._")
+                        && e.getName().indexOf('/', "Payload/".length()) < 0) continue;
                 payload = true;
                 File f = new File(to, e.getName());
                 if (!f.getCanonicalPath().startsWith(to.getCanonicalPath() + File.separator)) continue;

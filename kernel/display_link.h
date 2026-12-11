@@ -16,10 +16,10 @@
 //              as AHardwareBuffer_sendHandleToUnixSocket writes it. Sent once a buffer, before
 //              its first frame.
 //   a frame:   'IDFR', id low, id high, sequence, fence. The buffer `id` holds the panel's
-//              picture; with fence 1 the packet carries one file descriptor, a sync fence that
-//              signals once the GPU has finished drawing it.
+//              picture; with bit 0 set the packet carries one file descriptor, a sync fence that
+//              signals once the GPU has finished drawing it. Bit 1 accepts a fence on release.
 // App to host:
-//   released:  'IDRL', sequence. The frame is off the screen (or was never shown): the host may
+//   released:  'IDRL', sequence, hasFence. An attached fence must signal before reuse. The frame is off the screen (or was never shown): the host may
 //              draw into its buffer again.
 //   showing:   'IDSH', 1 or 0. Whether the app has a surface to show frames on: sent as the
 //              link begins and at each change. While it has none the host sends no frame.

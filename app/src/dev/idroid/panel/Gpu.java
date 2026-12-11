@@ -39,6 +39,10 @@ final class Gpu {
 
     private Gpu() { }
 
+    static boolean testedTablet() {
+        return "OPD2515".equalsIgnoreCase(android.os.Build.MODEL);
+    }
+
     /**
      * Mesa's Turnip and what loads it (scripts/build-gpu.sh driver; gpu/README.md), where the
      * package carries them: the driver the host takes, through libidroid_vulkan.so and
@@ -75,7 +79,8 @@ final class Gpu {
                 cmd.add(host.getPath());
                 cmd.addAll(driver(c, turnip));
                 List<String> flags = Kernel.lines(new File(home, "gpu-host.args"));
-                if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
+                if (flags.isEmpty() && testedTablet()) Collections.addAll(cmd, "--mode", "1600x2560");
+                else if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
                 Collections.addAll(cmd, "--display", libs + "/libidroidrelay.so", SOCKET);
                 long from = log.length();
                 Process p = launch(cmd, dir, log);
@@ -243,13 +248,19 @@ final class Gpu {
                 "--guest-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1",
                 "--guest-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1",
                 "--guest-env", "RB_DISABLE_GPU=1",
-                "--guest-env", "CA_DISABLE_COMPUTE_BLUR=1",
-                "--guest-env", "CA_DISABLE_BACKDROP_COMPUTE=1");
-        // iOS draws as often as this screen refreshes at its fastest.
+                "--guest-env", "CA_DISABLE_COMPUTE_BLUR=1");
+        // Ask for at most 120 Hz on the guest display.
         float fastest = 0;
         Display d = c.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
         if (d != null) for (Display.Mode m : d.getSupportedModes()) fastest = Math.max(fastest, m.getRefreshRate());
-        if (Math.round(fastest) > 60) Collections.addAll(o, "--refresh", String.valueOf(Math.round(fastest)));
+        if (fastest > 60) Collections.addAll(o, "--refresh", String.valueOf(Math.min(120, Math.round(fastest))));
+        if (testedTablet() && !new File(Kernel.home(c), "ikernel.args").exists()) {
+            Collections.addAll(o, "--panel-size", "1600x2560");
+            for (String env : new String[]{"CA_LCD_WIDTH=1600", "CA_LCD_HEIGHT=2560",
+                    "CA_CANVAS_WIDTH=1600", "CA_CANVAS_HEIGHT=2560", "CA_DISABLE_GPU_PATH_FILLER=1",
+                    "CA_DISABLE_INPLACE_SHADERS=1", "CA_DISABLE_BACKDROP_COMPUTE=1", "IDROID_XR_PASS=1",
+                    "JSC_useJIT=false", "JSC_useMachForExceptions=false"}) Collections.addAll(o, "--guest-env", env);
+        }
         return o;
     }
 

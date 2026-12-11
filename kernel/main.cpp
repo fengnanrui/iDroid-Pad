@@ -24,6 +24,7 @@
 #include "shm.h"
 #include "proc.h"
 #include "iosurface.h"
+#include "iokit.h"
 #include "memobj.h"
 #include "vm.h"
 
@@ -113,6 +114,12 @@ int main(int argc, char** argv) {
     }
     else if (!strcmp(argv[i], "--pid") && i + 1 < argc) first_pid = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--panel-port") && i + 1 < argc) hostlink::g_port = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--panel-size") && i + 1 < argc) {
+      unsigned width, height;
+      char extra;
+      if (sscanf(argv[++i], "%ux%u%c", &width, &height, &extra) != 2 || !width || !height || width > 16384 || height > 16384) usage();
+      iokit::set_panel_size(width, height);
+    }
     else if (!strcmp(argv[i], "--battery-socket") && i + 1 < argc) battery_socket = argv[++i];
     else if (!strcmp(argv[i], "--refresh") && i + 1 < argc) {
       // The panel's refresh rate. The framebuffer here reports no timing, so Core Animation
