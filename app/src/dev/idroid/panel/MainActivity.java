@@ -67,16 +67,21 @@ public final class MainActivity extends Activity {
         Installer.handle(this, intent);
     }
 
-    /** A back with no gesture to follow: nothing on iOS; with no iOS on the panel, out of the app. */
+    /** A completed back with no left-edge gesture takes iOS Home, or leaves an empty panel. */
     private void backWithoutGesture() {
-        if (!panel.showsIos()) moveTaskToBack(true);
+        if (panel.showsIos()) {
+            link.key(PanelLink.USAGE_HOME, true);
+            link.key(PanelLink.USAGE_HOME, false);
+        } else {
+            moveTaskToBack(true);
+        }
     }
 
     /**
      * Android's back gesture from the left edge is iOS's, as it happens: the system tells how
      * the finger moves from the moment it takes the gesture, and the panel's finger moves with
      * it (PanelView.backStart). One from the right edge (iOS has none there) and a back with
-     * no gesture (the button, which gets onBackInvoked alone) are backWithoutGesture: nothing,
+     * no gesture (the button, which gets onBackInvoked alone) go through backWithoutGesture: Home,
      * or with no iOS on the panel, out of the app.
      */
     @android.annotation.TargetApi(34)
