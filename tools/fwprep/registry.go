@@ -438,10 +438,15 @@ func buildRegistry(dt *dtNode) *regNode {
 	// job and the telephony stack answers as on a Wi-Fi-only device, instead of waiting
 	// for a baseband that never boots.
 	drop(tree, "baseband")
-	// Display: the framebuffer service sits on the DeviceTree's display pipe (disp0), where
-	// IOMobileFramebuffer.framework looks for device_type and the panel properties.
-	if disp0 := find(tree, "disp0"); disp0 != nil {
-		disp0.children = append(disp0.children, &regNode{name: "disp0", class: "IOMobileFramebufferShim",
+	// The Mini 8's internal display subsystem is dispsec. Older device trees have
+	// disp0. Keep the virtual framebuffer on the internal pipe so the display
+	// framework can also query the pipe's panel properties.
+	display := find(tree, "dispsec")
+	if display == nil {
+		display = find(tree, "disp0")
+	}
+	if display != nil {
+		display.children = append(display.children, &regNode{name: "disp0", class: "IOMobileFramebufferShim",
 			chain: append([]string{"IOMobileFramebufferShim", "IOMobileFramebuffer"}, base...), planes: 1, id: id.take(),
 			props: vDict{{"IOClass", vStr("IOMobileFramebufferShim")}, {"IOProviderClass", vStr("AppleARMIODevice")},
 				{"IOUserClientClass", vStr("IOMobileFramebufferUserClient")}, {"IOMFBDisplayExternal", vBool(false)}}})
@@ -584,7 +589,7 @@ func makeRegistry(devicetree, out string) error {
 
 // Bump whenever what buildRegistry makes changes: a root made before is made again at its
 // next boot (refreshRegistry).
-const registryVersion = "3\n"
+const registryVersion = "4\n"
 
 // Where a root keeps its registry, the stamp of the version that made it, and the device
 // tree it was made from.

@@ -20,6 +20,31 @@ func tinyTree() []byte {
 	return append(b, []byte("device-tree\x00")...)
 }
 
+func TestMini8FramebufferOnInternalPipe(t *testing.T) {
+	device := func(name, kind string) *dtNode {
+		return &dtNode{props: []dtProp{
+			{name: "name", value: []byte(name + "\x00")},
+			{name: "device_type", value: []byte(kind + "\x00")},
+		}}
+	}
+	dt := device("device-tree", "")
+	dt.children = []*dtNode{device("dispext0", "ext-display-subsystem"), device("dispsec", "display-subsystem")}
+	var visit func(*regNode)
+	var parents []string
+	visit = func(parent *regNode) {
+		for _, child := range parent.children {
+			if child.class == "IOMobileFramebufferShim" {
+				parents = append(parents, parent.name)
+			}
+			visit(child)
+		}
+	}
+	visit(buildRegistry(dt))
+	if len(parents) != 1 || parents[0] != "dispsec" {
+		t.Fatalf("framebuffer parents = %v, want only the internal pipe", parents)
+	}
+}
+
 func TestRefreshRegistry(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, registryDir)
