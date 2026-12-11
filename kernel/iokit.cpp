@@ -2029,6 +2029,9 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           g_panel_on->store(on, std::memory_order_release);
           hostlink::power(on);
           if (!on) swaps_blank();
+        } else if (selector == 18 && scalar_out >= 1) {  // IsMainDisplay
+          // The virtual framebuffer drives the sole built-in panel.
+          oscal[0] = 1;
         } else if (selector == 25 && scalar_out >= 1) {  // GetPowerState
           oscal[0] = g_panel_on->load(std::memory_order_acquire);
         } else if (selector == 4 && scalar_out >= 1) {  // SwapBegin -> swap id
