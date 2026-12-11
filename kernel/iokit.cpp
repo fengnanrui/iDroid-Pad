@@ -688,7 +688,7 @@ bool name_matches(const Node& n, const std::string& want) {
   return false;
 }
 
-// "IODeviceTree:/chosen", "IOService:/D27AP/AppleMobileFileIntegrity", "IODeviceTree:chosen"
+// "IODeviceTree:/chosen", "IOService:/J510AP/AppleMobileFileIntegrity", "IODeviceTree:chosen"
 int from_path(const std::string& path) {
   std::string plane = "IOService", rest = path;
   size_t colon = path.find(':');
@@ -1505,6 +1505,20 @@ bool surface_props(const std::string& ser, iosurface::Props* p) {
 }
 
 }  // namespace
+
+bool platform_uuid(uint8_t uuid[16]) {
+  load();
+  for (const Node& node : g_nodes) {
+    if (node.cls != "AppleARMPE") continue;
+    const Value* property = node.props.get("IOPlatformUUID");
+    if (!property || property->s.size() != 36) return false;
+    const char* s = property->s.c_str();
+    return sscanf(s, "%2hhx%2hhx%2hhx%2hhx-%2hhx%2hhx-%2hhx%2hhx-%2hhx%2hhx-%2hhx%2hhx%2hhx%2hhx%2hhx%2hhx",
+                  &uuid[0], &uuid[1], &uuid[2], &uuid[3], &uuid[4], &uuid[5], &uuid[6], &uuid[7],
+                  &uuid[8], &uuid[9], &uuid[10], &uuid[11], &uuid[12], &uuid[13], &uuid[14], &uuid[15]) == 16;
+  }
+  return false;
+}
 
 bool disk_node(const char* name, bool* raw, uint32_t* rdev) {
   *raw = name[0] == 'r';

@@ -3860,7 +3860,7 @@ index 8d27d877b61a70b4aad2a575c65702fc526dc4ef..e485c0c77937b7360d7e4e4c0a712440
  	if (_encoder->stampsGuestTimes())
  		_encoder->noteCommitted(rgfxGuestClockNs());
 diff --git a/guest/bundle/src/RgfxFeatureProfile.hpp b/guest/bundle/src/RgfxFeatureProfile.hpp
-index 4b20e9f0f96aa9b6a932790f675fae31be94e330..360720083235cd9958f8456d9db70331e7f08ba5 100644
+index 4b20e9f0f96aa9b6a932790f675fae31be94e330..07e03a83460f129d99987a7b5d57670cc4a72525 100644
 --- a/guest/bundle/src/RgfxFeatureProfile.hpp
 +++ b/guest/bundle/src/RgfxFeatureProfile.hpp
 @@ -20,6 +20,8 @@
@@ -3872,51 +3872,40 @@ index 4b20e9f0f96aa9b6a932790f675fae31be94e330..360720083235cd9958f8456d9db70331
  #include <cstdint>
  
  namespace rgfx_profile {
-@@ -30,11 +32,51 @@ constexpr uint64_t kX86Mac12 = 10001;
+@@ -30,11 +32,40 @@ constexpr uint64_t kX86Mac12 = 10001;
  // The profile macOS 26's x86 GPU drivers answer.
  constexpr uint64_t kX86Mac = 10002;
  
 -// The profile the device answers: the x86 Macs' that the guest's Metal knows, 10002 where it has
 -// the MTLArchitecture class, else 10001.
-+// The profile iOS 27.2.1's own driver answers on the A15 (AGXMetalG14's
-+// -[AGXG14FamilyDevice featureProfile], read from the iPhone14,7 firmware's shared cache). iOS's
-+// Metal has limits for the Apple GPUs' profiles alone (0 to 13 in 27.2.1's -[_MTLDevice
-+// initLimits]) and none for the x86 Macs': under 10002 its initLimits ends the process at
-+// "_limits.maxColorAttachments > 0" (measured under iDroid, 2026-12-08).
-+constexpr uint64_t kIPhoneA15 = 9;
++// Profile 13 is reported by the Mini 8 firmware's AGXMetalG19P driver.
++constexpr uint64_t kMini8Profile = 13;
 +
-+// The profile the device answers. On macOS: the x86 Macs' that the guest's Metal knows, 10002
-+// where it has the MTLArchitecture class, else 10001. On iOS: the A15's.
++// Use the guest's profile so Metal selects the right device limits.
  constexpr uint64_t forGuest(bool metalHasArchitecture)
  {
 +#if TARGET_OS_IPHONE
-+	return kIPhoneA15;
++	return kMini8Profile;
 +#else
  	return metalHasArchitecture ? kX86Mac : kX86Mac12;
 +#endif
 +}
 +
-+// On an iPhone the device is an A15's to the system's frameworks, as its profile says: they
-+// pick their paths by the Apple GPU families and the iOS feature sets (MetalPerformanceShaders
-+// makes no device of its own for one of no Apple family, and ends the process there), which a
-+// host's answers, a Mac GPU's, never hold. The A15's answers, by raw value: the Apple families
-+// 1 to 8 (1001 to 1008) and every iOS feature set (0 to 16) yes; the Mac and Mac Catalyst
-+// families (2001, 2002, 4001, 4002) and the macOS and tvOS feature sets (10000 and up) no.
-+// False where the A15's answer is the host's own (the Common and Metal families, and any value
-+// that names nothing here).
-+constexpr bool iPhoneFamily(int64_t family, bool *answer)
++// Keep the Vulkan adapter's Apple-family support within the implemented set.
++constexpr int64_t kLastSupportedAppleFamily = 1008;
++constexpr bool tabletFamily(int64_t family, bool *answer)
 +{
 +#if TARGET_OS_IPHONE
-+	if (family >= 1001 && family <= 1008)
++	if (family >= 1001 && family <= kLastSupportedAppleFamily)
 +		return *answer = true, true;
-+	if ((family >= 1009 && family <= 1999) || (family >= 2001 && family <= 2999) ||
++	if ((family > kLastSupportedAppleFamily && family <= 1999) || (family >= 2001 && family <= 2999) ||
 +	    (family >= 4001 && family <= 4999))
 +		return *answer = false, true;
 +#endif
 +	return false;
 +}
 +
-+constexpr bool iPhoneFeatureSet(uint64_t set, bool *answer)
++constexpr bool tabletFeatureSet(uint64_t set, bool *answer)
 +{
 +#if TARGET_OS_IPHONE
 +	return *answer = set <= 16, true;
@@ -4060,7 +4049,7 @@ index 943fc9c8253171c039a06946db1c59fc59b59658..8d671cd98656334425c20d0263b87cc0
  
  // An equal descriptor's sampler where the device holds it, as Metal's (RgfxStateCache.h); none
 diff --git a/guest/bundle/src/RgfxMetalDevice.mm b/guest/bundle/src/RgfxMetalDevice.mm
-index 968d6e463b04669349f1774467dbc0ede0df1608..fa4b61b0c7ebebfb74d5d92cbc58808da060e23e 100644
+index 968d6e463b04669349f1774467dbc0ede0df1608..adbd2c158c1a73d15b3e0802d65cf73619b4d4d5 100644
 --- a/guest/bundle/src/RgfxMetalDevice.mm
 +++ b/guest/bundle/src/RgfxMetalDevice.mm
 @@ -2160,7 +2160,11 @@ - (BOOL)supportsPlacementSparse
@@ -4068,10 +4057,10 @@ index 968d6e463b04669349f1774467dbc0ede0df1608..fa4b61b0c7ebebfb74d5d92cbc58808d
  {
  	// By raw value: the blob lists every family of the host's SDK and -1009, the device-info
 -	// bit the host reports among them; any other value names no family, and is no.
-+	// bit the host reports among them; any other value names no family, and is no. On an
-+	// iPhone the Apple and Mac families are the profile's (RgfxFeatureProfile.hpp).
++	// bit the host reports among them; any other value names no family, and is no. On
++	// the tablet guest, use the virtual GPU's family limits (RgfxFeatureProfile.hpp).
 +	bool answer = false;
-+	if (rgfx_profile::iPhoneFamily(static_cast<int64_t>(gpuFamily), &answer))
++	if (rgfx_profile::tabletFamily(static_cast<int64_t>(gpuFamily), &answer))
 +		return answer;
  	return _caps.supportsFamily(static_cast<int64_t>(gpuFamily));
  }
@@ -4081,7 +4070,7 @@ index 968d6e463b04669349f1774467dbc0ede0df1608..fa4b61b0c7ebebfb74d5d92cbc58808d
  - (BOOL)supportsFeatureSet:(MTLFeatureSet)featureSet
  {
 +	bool answer = false;
-+	if (rgfx_profile::iPhoneFeatureSet(static_cast<uint64_t>(featureSet), &answer))
++	if (rgfx_profile::tabletFeatureSet(static_cast<uint64_t>(featureSet), &answer))
 +		return answer;
  	return _caps.supportsFeatureSet(static_cast<uint64_t>(featureSet));
  }

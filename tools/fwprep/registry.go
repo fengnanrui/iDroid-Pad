@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"hash/fnv"
@@ -194,27 +195,32 @@ type regNode struct {
 }
 
 // Values iBoot would fill in from syscfg; anything else left as a placeholder is dropped.
+const (
+	miniPlatformSerial = "IDRPADJ51001"
+	miniPlatformUUID   = "90ED0D85-72FA-5101-943E-15E5A2B88C2D"
+	miniCapacityMAh    = 4900 // Apple product information sheet for A3595.
+)
+
 var fills = map[string][]byte{
-	"serial-number":           []byte("F2LXJ0NN0D27\x00"),
-	"mlb-serial-number":       []byte("C07D27000000000AB\x00"),
+	"serial-number":           []byte(miniPlatformSerial + "\x00"),
+	"mlb-serial-number":       []byte("IDRPADJ510MLB0001\x00"),
 	"region-info":             []byte("CH/A\x00"),
-	"model-number":            []byte("MPUX3\x00"),
 	"regulatory-model-number": []byte("A3595\x00"),
 	"config-number":           make([]byte, 16),
 	"unique-chip-id":          u64(0x001A2B3C4D5E6F70),
 	"chip-id":                 u32(0x8160),
 	"board-id":                u32(0x04),
-	"mac-address-wifi0":       {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x01},
-	"mac-address-bluetooth0":  {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x02},
-	"mac-address-ethernet0":   {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x03},
-	"local-mac-address":       {0x02, 0xd2, 0x7a, 0x00, 0x00, 0x01},
+	"mac-address-wifi0":       {0x02, 0x51, 0x01, 0x00, 0x00, 0x01},
+	"mac-address-bluetooth0":  {0x02, 0x51, 0x01, 0x00, 0x00, 0x02},
+	"mac-address-ethernet0":   {0x02, 0x51, 0x01, 0x00, 0x00, 0x03},
+	"local-mac-address":       {0x02, 0x51, 0x01, 0x00, 0x00, 0x01},
 }
 
 // Properties XNU adds to device tree nodes at boot.
 var added = map[string][]kv{
 	"sep": {{"sepfw-loaded", vData(u32(1))}},
 	"chosen": {
-		// iBoot writes the panel's UI scale here (3: @3x, 390 x 844 points on this panel);
+		// iBoot writes the built-in panel's UI scale here (2 for this Mini 8);
 		// MobileGestalt's main-screen-scale and with it every UIKit size come from it.
 		{"display-scale", vData(u32(2))},
 		// The fuse state iBoot reports. The template has zeros; this is a production-fused
@@ -301,7 +307,7 @@ func strs(s ...string) vArray {
 func volumeUUID(bsd string) string {
 	h := fnv.New32a()
 	h.Write([]byte(bsd))
-	return fmt.Sprintf("D27A%08X-0000-4000-8000-000000000001", h.Sum32()%0xFFFFFFFF)
+	return fmt.Sprintf("%08X-0510-4000-8000-000000000001", h.Sum32())
 }
 
 func buildRegistry(dt *dtNode) *regNode {
@@ -352,7 +358,7 @@ func buildRegistry(dt *dtNode) *regNode {
 		chain:  []string{"AppleAPFSContainer", "IOStorage", "IOService", "IORegistryEntry", "OSObject"},
 		planes: 1, id: id.take(),
 		props: vDict{{"BSD Name", vStr("disk0s1")}, {"Content", vStr("EF57347C-0000-11AA-AA11-00306543ECAC")},
-			{"UUID", vStr("D27A0000-0000-4000-8000-0000000000C0")}}}
+			{"UUID", vStr("51010000-0000-4000-8000-0000000000C0")}}}
 	container.children = []*regNode{
 		volume("disk0s1s1", "System", "System", false, true, "com.apple.os.update-0000000000000000"),
 		volume("disk0s1s2", "Data", "Data", true, false, ""),
@@ -453,8 +459,8 @@ func buildRegistry(dt *dtNode) *regNode {
 	}
 	platform := &regNode{name: "J510AP", class: "AppleARMPE",
 		chain: []string{"AppleARMPE", "IOPlatformExpert", "IOService", "IORegistryEntry", "OSObject"}, planes: 1, id: id.take(),
-		props: vDict{{"IOPlatformSerialNumber", vStr("F2LXJ0NN0D27")},
-			{"IOPlatformUUID", vStr("6B0E3C9A-1D27-4F2A-9C11-D27A00000001")},
+		props: vDict{{"IOPlatformSerialNumber", vStr(miniPlatformSerial)},
+			{"IOPlatformUUID", vStr(miniPlatformUUID)},
 			{"model", vData("iPad19,1\x00")}, {"compatible", vData("J510AP\x00iPad19,1\x00AppleARM\x00")},
 			{"IOPolledInterface", vStr("")}},
 		children: services}
@@ -474,12 +480,12 @@ func batteryService(id *ids) *regNode {
 			{"AppleRawExternalConnected", vBool(false)}, {"ExternalChargeCapable", vBool(false)},
 			{"IsCharging", vBool(false)}, {"FullyCharged", vBool(false)}, {"AtCriticalLevel", vBool(false)},
 			{"CurrentCapacity", vNum(0)}, {"MaxCapacity", vNum(100)},
-			{"AppleRawCurrentCapacity", vNum(0)}, {"AppleRawMaxCapacity", vNum(3279)},
-			{"NominalChargeCapacity", vNum(3279)}, {"DesignCapacity", vNum(3279)},
+			{"AppleRawCurrentCapacity", vNum(0)}, {"AppleRawMaxCapacity", vNum(miniCapacityMAh)},
+			{"NominalChargeCapacity", vNum(miniCapacityMAh)}, {"DesignCapacity", vNum(miniCapacityMAh)},
 			{"Voltage", vNum(0)}, {"Amperage", vNum(0)}, {"InstantAmperage", vNum(0)},
 			{"Temperature", vNum(0)}, {"CycleCount", vNum(0)},
-			{"BatteryData", vDict{{"DesignCapacity", vNum(3279)}, {"NominalChargeCapacity", vNum(3279)},
-				{"FullAvailableCapacity", vNum(3279)}, {"AppleRawMaxCapacity", vNum(3279)},
+			{"BatteryData", vDict{{"DesignCapacity", vNum(miniCapacityMAh)}, {"NominalChargeCapacity", vNum(miniCapacityMAh)},
+				{"FullAvailableCapacity", vNum(miniCapacityMAh)}, {"AppleRawMaxCapacity", vNum(miniCapacityMAh)},
 				{"AppleRawCurrentCapacity", vNum(0)}, {"StateOfCharge", vNum(0)},
 				{"Voltage", vNum(0)}, {"CycleCount", vNum(0)}}},
 			// Stable synthetic serial: Android's gauge does not report a battery serial.
@@ -578,7 +584,7 @@ func readDeviceTree(path string) (*dtNode, []byte, error) {
 	return dt, raw, err
 }
 
-// makeRegistry turns the phone's DeviceTree (an IM4P, or its payload) into registry.bin.
+// makeRegistry turns the Mini's DeviceTree (an IM4P, or its payload) into registry.bin.
 func makeRegistry(devicetree, out string) error {
 	dt, _, err := readDeviceTree(devicetree)
 	if err != nil {
@@ -589,7 +595,7 @@ func makeRegistry(devicetree, out string) error {
 
 // Bump whenever what buildRegistry makes changes: a root made before is made again at its
 // next boot (refreshRegistry).
-const registryVersion = "5\n"
+const registryVersion = "6\n"
 
 // Where a root keeps its registry, the stamp of the version that made it, and the device
 // tree it was made from.
@@ -613,7 +619,7 @@ func refreshRegistry(root, tree string) (bool, error) {
 	}
 	dt, _, keptErr := readDeviceTree(filepath.Join(dir, registryTree))
 	if keptErr == nil {
-		return true, writeRegistry(dir, dt, nil)
+		return true, writeRegistry(root, dir, dt, nil)
 	}
 	if tree != "" {
 		return true, installRegistry(root, tree)
@@ -640,16 +646,88 @@ func installRegistry(root, tree string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return writeRegistry(dir, dt, raw)
+	return writeRegistry(root, dir, dt, raw)
 }
 
-func writeRegistry(dir string, dt *dtNode, keepTree []byte) error {
+func writeRegistry(root, dir string, dt *dtNode, keepTree []byte) error {
 	if keepTree != nil {
 		if err := writeFileAtomic(filepath.Join(dir, registryTree), keepTree); err != nil {
 			return err
 		}
 	}
-	return writeRegistryAndStamp(dir, nodeValue(buildRegistry(dt)))
+	previous := installedRegistry(root)
+	registry := buildRegistry(dt)
+	registry.children[0].props.set("IOPlatformUUID", vStr(platformUUID(previous)))
+	keepVolumeUUIDs(registry, previous)
+	return writeRegistryAndStamp(dir, nodeValue(registry))
+}
+
+// Installations keep their virtual identifiers across registry upgrades.
+func installedRegistry(root string) value {
+	raw, err := os.ReadFile(filepath.Join(root, registryDir, registryFile))
+	if err != nil || len(raw) < 4 || le.Uint32(raw) != 0xd3 {
+		return nil
+	}
+	reader := registryReader{data: raw[4:]}
+	v, err := reader.value(0)
+	if err != nil || len(reader.data) != 0 {
+		return nil
+	}
+	return v
+}
+
+func platformUUID(registry value) string {
+	_, children, _ := registryNodes(registry)
+	for _, child := range children {
+		node, _, _ := registryNodes(child)
+		if class, _ := node.get("class"); class != vStr("AppleARMPE") {
+			continue
+		}
+		props, _ := node.get("props")
+		dict, _ := props.(vDict)
+		v, _ := dict.get("IOPlatformUUID")
+		id, _ := v.(vStr)
+		s := string(id)
+		if len(s) == 36 && s[8] == '-' && s[13] == '-' && s[18] == '-' && s[23] == '-' {
+			if b, err := hex.DecodeString(strings.ReplaceAll(s, "-", "")); err == nil && len(b) == 16 {
+				return s
+			}
+		}
+	}
+	return miniPlatformUUID
+}
+
+func keepVolumeUUIDs(registry *regNode, previous value) {
+	ids := map[string]vStr{}
+	var collect func(value)
+	collect = func(v value) {
+		node, children, _ := registryNodes(v)
+		props, _ := node.get("props")
+		dict, _ := props.(vDict)
+		bsd, _ := dict.get("BSD Name")
+		uuid, _ := dict.get("UUID")
+		name, _ := bsd.(vStr)
+		identifier, _ := uuid.(vStr)
+		if name != "" && identifier != "" {
+			ids[string(name)] = identifier
+		}
+		for _, child := range children {
+			collect(child)
+		}
+	}
+	collect(previous)
+	var apply func(*regNode)
+	apply = func(node *regNode) {
+		name, _ := node.props.get("BSD Name")
+		bsd, _ := name.(vStr)
+		if identifier, ok := ids[string(bsd)]; ok {
+			node.props.set("UUID", identifier)
+		}
+		for _, child := range node.children {
+			apply(child)
+		}
+	}
+	apply(registry)
 }
 
 func writeRegistryAndStamp(dir string, v value) error {

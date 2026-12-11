@@ -466,7 +466,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     /**
      * Of a finger's first sample: the top or bottom edge where it came down this close to it.
      * iOS goes Home, opens Control Center and so on only for a finger that comes in over the
-     * edge, as an iPhone's glass reports one: at its rim (ikernel takes 2 mm of the panel for
+     * edge, as the guest expects at the edge of its display: at its rim (ikernel takes 2 mm of the panel for
      * that). Android's screens report a finger's first contact further in: an S25 Ultra 50 to
      * 65 px of 3120 above the bottom, 3 mm, and iOS took the swipe Home that began there for
      * one on the content. How far in depends on the glass, not on iOS's panel, so the band is

@@ -15,6 +15,7 @@
 
 #include "darwin.h"
 #include "ipc.h"
+#include "iokit.h"
 #include "log.h"
 #include "proc.h"
 #include "shm.h"
@@ -375,9 +376,14 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     case B_gethostuuid: {
       // (uuid_t, timespec*): the platform UUID (IOPlatformUUID)
-      static const uint8_t kUuid[16] = {0x6B, 0x0E, 0x3C, 0x9A, 0x1D, 0x27, 0x4F, 0x2A,
-                                        0x9C, 0x11, 0xD2, 0x7A, 0x00, 0x00, 0x00, 0x01};
-      memcpy(gp<uint8_t>(a[0]), kUuid, 16);
+      uint8_t uuid[16];
+      if (!iokit::platform_uuid(uuid)) {
+        // Matches fwprep's fresh Mini 8 identity before the registry is available.
+        static constexpr uint8_t initial[] = {0x90, 0xED, 0x0D, 0x85, 0x72, 0xFA, 0x51, 0x01,
+                                              0x94, 0x3E, 0x15, 0xE5, 0xA2, 0xB8, 0x8C, 0x2D};
+        memcpy(uuid, initial, sizeof uuid);
+      }
+      memcpy(gp<uint8_t>(a[0]), uuid, sizeof uuid);
       *out = Sys::ok();
       return true;
     }

@@ -54,7 +54,7 @@ preparation step, compiled both as `libfwprep.so` for the Android app and as a h
    `System/Library/Caches/idroid/registry.bin`. The app refreshes older registries at boot.
    For local IPSW installs without a retained tree, fwprep updates the battery service in
    the existing registry and leaves the Data volume in place.
-5. **Data volume (`fwprep data`).** Creates what a restore leaves on an iPhone: Data volume
+5. **Data volume (`fwprep data`).** Creates what a restore leaves on an iPad: Data volume
    directories, persona manifest, finished Setup Assistant state, missing-hardware daemons
    disabled, lock screen switched off (`SBDontLockEver` as a managed preference; keep it
    with `-lockscreen` / `IDROID_LOCKSCREEN=1`), and the sparse APFS disk image formatted by

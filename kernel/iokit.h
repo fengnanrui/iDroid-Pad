@@ -9,6 +9,9 @@
 namespace idroid::iokit {
 void set_panel_size(uint32_t width, uint32_t height);
 
+// The installed guest's platform identity is kept in its registry.
+bool platform_uuid(uint8_t uuid[16]);
+
 // Answers an IOKit MIG request (ids 2800..2899) sent to the main port or to an IOKit
 // object. Returns false if the routine is not one handled here.
 bool serve(mig::Kobj kind, const mig::Request& rq, mig::ReplySpec& out);

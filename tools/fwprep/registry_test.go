@@ -85,6 +85,58 @@ func TestRefreshRegistry(t *testing.T) {
 	}
 }
 
+func TestMini8RegistryRefreshKeepsExistingIDs(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, registryDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw := tinyTree()
+	dt, err := parseDT(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, registryTree), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := platformUUID(nil); got != miniPlatformUUID {
+		t.Fatalf("fresh UUID = %q", got)
+	}
+	reg := buildRegistry(dt)
+	oldPlatform := vStr("1A2B3C4D-5E6F-47C2-84AA-123456789012")
+	oldData := vStr("99A12C01-2E32-425E-9859-0123456789AB")
+	reg.children[0].props.set("IOPlatformUUID", oldPlatform)
+	var markData func(*regNode)
+	markData = func(node *regNode) {
+		if bsd, _ := node.props.get("BSD Name"); bsd == vStr("disk0s1s2") {
+			node.props.set("UUID", oldData)
+		}
+		for _, child := range node.children {
+			markData(child)
+		}
+	}
+	markData(reg)
+	if err := os.WriteFile(filepath.Join(dir, registryFile), serializeRegistry(nodeValue(reg)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, registryStamp), []byte("5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if made, err := refreshRegistry(root, ""); err != nil || !made {
+		t.Fatalf("upgrade: made %v, err %v", made, err)
+	}
+	if got := platformUUID(installedRegistry(root)); got != string(oldPlatform) {
+		t.Fatalf("upgraded UUID = %q, want %q", got, oldPlatform)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, registryFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b, []byte(oldData)) || !bytes.Contains(b, []byte(miniPlatformSerial)) {
+		t.Fatal("upgraded registry lost the data UUID or lacks the Mini 8 serial")
+	}
+}
+
 func TestRefreshWithTruncatedRetainedTree(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, registryDir)

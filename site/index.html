@@ -3,21 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>iDroid — Open an app. You're in iOS.</title>
-<meta name="description" content="Run iOS on your Android phone without flashing: iDroid is an ordinary app that boots iOS in under a minute, at native speed and up to 120 FPS.">
+<title>iDroid-Pad — iPad mini on Android</title>
+<meta name="description" content="iDroid-Pad adapts iPad mini (A20 Pro) firmware to arm64 Android tablets.">
 <meta name="theme-color" content="#000000">
 <link rel="icon" href="idroid-logo.svg" type="image/svg+xml">
 <link rel="canonical" href="https://idroid.run/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://idroid.run/">
-<meta property="og:title" content="iDroid — iOS, running natively on Android">
-<meta property="og:description" content="No flashing, keep your Android. Open the app and you are in iOS: native speed, up to 120 FPS.">
+<meta property="og:title" content="iDroid-Pad — iPad mini on Android">
+<meta property="og:description" content="An experimental iPadOS port for Android tablets.">
 <meta property="og:site_name" content="iDroid">
 <meta property="og:locale" content="en_US">
 <meta property="og:locale:alternate" content="zh_CN">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="iDroid — iOS, running natively on Android">
-<meta name="twitter:description" content="No flashing, keep your Android. Open the app and you are in iOS: native speed, up to 120 FPS.">
+<meta name="twitter:title" content="iDroid-Pad — iPad mini on Android">
+<meta name="twitter:description" content="An experimental iPadOS port for Android tablets.">
 <meta name="robots" content="index, follow, max-snippet:-1">
 <link rel="alternate" type="text/plain" href="https://idroid.run/llms.txt" title="iDroid for language models (llms.txt)">
 <!-- The FAQ below is the page's own English FAQ: change the two together. -->
@@ -46,8 +46,8 @@
    "processorRequirements": "arm64 with LSE atomics",
    "memoryRequirements": "8 GB",
    "storageRequirements": "50 GB",
-   "downloadUrl": "https://github.com/tiann/iDroid/releases/latest",
-   "releaseNotes": "https://github.com/tiann/iDroid/releases",
+   "downloadUrl": "https://github.com/fengnanrui/iDroid-Pad/actions/workflows/apk.yml",
+   "releaseNotes": "https://github.com/fengnanrui/iDroid-Pad/releases",
    "license": "https://www.gnu.org/licenses/gpl-3.0.html",
    "isAccessibleForFree": true,
    "offers": {
@@ -122,7 +122,7 @@
      "name": "Why 50 GB of storage?",
      "acceptedAnswer": {
       "@type": "Answer",
-      "text": "The firmware is a whole phone's system: unpacked and prepared, iOS takes over 20 GB, and setup needs room for the download beside it while it works. With an IPSW file already on the phone there is nothing to download, and about 39 GB is enough."
+      "text": "The firmware contains a complete iPadOS system: unpacked and prepared, iOS takes over 20 GB, and setup needs room for the download beside it while it works. With an IPSW file already on the phone there is nothing to download, and about 39 GB is enough."
      }
     },
     {
@@ -408,16 +408,16 @@ footer p { margin: 6px 0; max-width: 60em; }
     <div>
       <span class="badge"><i></i><span class="en">Work in progress</span><span class="zh">开发中</span></span>
       <h1>
-        <span class="en">Open an app.<br>You're in <em>iOS</em>.</span>
-        <span class="zh">打开 App，<br>就是 <em>iOS</em>。</span>
+        <span class="en">Run <em>iPadOS</em><br>on Android.</span>
+        <span class="zh">在安卓平板上<br>运行 <em>iPadOS</em>。</span>
       </h1>
       <p class="lede">
-        <span class="en"><b>No flashing. Native speed. Up to 120 FPS.</b><br>iDroid is an ordinary app, and your Android stays as it is: tap it, and a real iOS boots to the Home Screen in under a minute.</span>
-        <span class="zh"><b>不刷机，原生速度，最高 120 FPS。</b><br>iDroid 就是一个普通 App，Android 原封不动：点开它，真正的 iOS 不到一分钟启动到主屏幕。</span>
+        <span class="en">iDroid-Pad is an experimental Android app for running the iPad mini (A20 Pro) edition of iPadOS.</span>
+        <span class="zh">iDroid-Pad 是安卓平板上的实验项目，适配 iPad mini（A20 Pro）版 iPadOS。</span>
       </p>
       <div class="cta">
-        <a class="btn primary" href="https://github.com/tiann/iDroid/releases/latest"><span class="en">Download the APK</span><span class="zh">下载 APK</span> ↓</a>
-        <a class="btn" href="#requirements"><span class="en">Will my phone run it?</span><span class="zh">我的手机能跑吗？</span></a>
+        <a class="btn primary" href="https://github.com/fengnanrui/iDroid-Pad/actions/workflows/apk.yml"><span class="en">Mini 8 builds</span><span class="zh">Mini 8 构建</span> ↓</a>
+        <a class="btn" href="#requirements"><span class="en">Will my tablet run it?</span><span class="zh">我的平板能跑吗？</span></a>
         <a class="btn" href="https://github.com/tiann/iDroid"><svg class="ghi" viewBox="0 0 16 16" aria-hidden="true"><use href="#gh-mark"/></svg><span class="en">Source on GitHub</span><span class="zh">GitHub 源码</span></a>
       </div>
       <div class="nots">
@@ -428,12 +428,12 @@ footer p { margin: 6px 0; max-width: 60em; }
       </div>
     </div>
     <div class="stage">
-      <div class="phone" role="group" aria-label="A demo of iOS inside iDroid">
+      <div class="phone" role="group" aria-label="Interactive demonstration of the upstream iDroid project">
         <div class="screen"><img src="idroid-boot.svg" alt=""></div>
       </div>
       <p class="demo-note">
-        <span class="en">iDroid's boot animation, then iOS. Tap and swipe the phone, try its side buttons: it's a demo of what the app gives you.</span>
-        <span class="zh">先是 iDroid 的开机动画，然后是 iOS。点一点、滑一滑，按按侧边的按键：这是演示，真正的 iOS 在 App 里。</span>
+        <span class="en">Interactive demo from upstream iDroid.</span>
+        <span class="zh">iDroid 上游项目的交互演示。</span>
         <br><button class="replay" type="button" hidden><span class="en">↻ Replay boot</span><span class="zh">↻ 重新开机</span></button>
       </p>
     </div>
@@ -445,14 +445,6 @@ footer p { margin: 6px 0; max-width: 60em; }
     <div class="stat reveal">
       <div class="n">0</div>
       <div class="l"><span class="en">flashing, unlocking or root: your Android stays untouched</span><span class="zh">刷机、解锁、root 都不需要，Android 原封不动</span></div>
-    </div>
-    <div class="stat reveal">
-      <div class="n">&lt;1<small><span class="en">min</span><span class="zh">分钟</span></small></div>
-      <div class="l"><span class="en">from tapping the icon to the iOS Home Screen</span><span class="zh">从点开图标到 iOS 主屏幕</span></div>
-    </div>
-    <div class="stat reveal">
-      <div class="n">120<small>FPS</small></div>
-      <div class="l"><span class="en">on high-refresh screens, drawn by the phone's GPU</span><span class="zh">跟上高刷屏，由手机 GPU 渲染</span></div>
     </div>
     <div class="stat reveal">
       <div class="n"><span class="en">Native</span><span class="zh">原生</span></div>
@@ -481,17 +473,15 @@ footer p { margin: 6px 0; max-width: 60em; }
       <div class="hlcard reveal">
         <div class="hlhead">
           <div class="ic">⚡</div>
-          <h3><span class="en">Fast to start. Native to run.</span><span class="zh">启动快，原生跑</span></h3>
+          <h3><span class="en">Native arm64 execution</span><span class="zh">arm64 原生运行</span></h3>
         </div>
-        <p><span class="en">There is no emulator in the way. Android phones and iPhones share the same kind of processor, so iOS's own code runs directly on yours, at full speed. It reaches the Home Screen in under a minute, and the GPU draws it at your screen's refresh rate.</span><span class="zh">中间没有模拟器。Android 手机和 iPhone 用的是同一类处理器，所以 iOS 自己的代码直接在你的处理器上全速运行。不到一分钟进入主屏幕，GPU 按你屏幕的刷新率绘制画面。</span></p>
+        <p><span class="en">iPadOS runs directly on the tablet's arm64 processor. Metal uses Vulkan on compatible Android GPUs.</span><span class="zh">iPadOS 代码直接在平板的 arm64 处理器上运行。支持的安卓 GPU 通过 Vulkan 渲染 Metal。</span></p>
         <ul class="ticks">
-          <li><span class="en">Under a minute from tap to Home Screen</span><span class="zh">从点开到主屏幕不到一分钟</span></li>
           <li><span class="en">Native arm64 execution: no translation</span><span class="zh">arm64 原生执行，没有指令翻译</span></li>
-          <li><span class="en">Up to 120 FPS, with Metal running on your GPU</span><span class="zh">最高 120 FPS，Metal 跑在你的 GPU 上</span></li>
+          <li><span class="en">Hardware rendering on compatible Android GPUs</span><span class="zh">支持的安卓 GPU 可使用硬件渲染</span></li>
         </ul>
       </div>
     </div>
-    <p class="fine reveal"><span class="en">Measured on a phone with a 120 Hz screen and a Qualcomm Adreno GPU: scrolling Settings renders 115–120 frames a second. The first boot after setup takes longer, as after restoring an iPhone.</span><span class="zh">实测于 120 Hz 屏幕、高通 Adreno GPU 的手机：滑动“设置”时每秒渲染 115–120 帧。完成设置后的第一次启动会久一些，就像 iPhone 刚刷完机。</span></p>
   </div>
 </section>
 
@@ -585,11 +575,11 @@ footer p { margin: 6px 0; max-width: 60em; }
       </li>
       <li class="reveal">
         <h3><span class="en">Boot</span><span class="zh">启动</span></h3>
-        <p><span class="en">The first boot takes a while, as after restoring an iPhone. After that, under a minute.</span><span class="zh">第一次启动比较久，就像 iPhone 刚刷完机。之后每次不到一分钟。</span></p>
+        <p><span class="en">The first boot prepares the iPadOS guest. Boot time depends on the device and firmware.</span><span class="zh">第一次启动会准备 iPadOS。启动时间因设备和固件而异。</span></p>
       </li>
     </ol>
     <div class="cta reveal" style="margin-top: 32px">
-      <a class="btn primary" href="https://github.com/tiann/iDroid/releases/latest"><span class="en">Download the APK</span><span class="zh">下载 APK</span> ↓</a>
+      <a class="btn primary" href="https://github.com/fengnanrui/iDroid-Pad/actions/workflows/apk.yml"><span class="en">Mini 8 builds</span><span class="zh">Mini 8 构建</span> ↓</a>
       <a class="btn" href="#requirements"><span class="en">Check the requirements first</span><span class="zh">先看看设备要求</span></a>
     </div>
   </div>
@@ -598,10 +588,10 @@ footer p { margin: 6px 0; max-width: 60em; }
 <section id="requirements">
   <div class="wrap">
     <div class="eyebrow reveal"><span class="en">Requirements</span><span class="zh">设备要求</span></div>
-    <h2 class="reveal"><span class="en">Will my phone run it?</span><span class="zh">我的手机能跑吗？</span></h2>
+    <h2 class="reveal"><span class="en">Will my tablet run it?</span><span class="zh">我的平板能跑吗？</span></h2>
     <p class="sub reveal">
-      <span class="en">iDroid needs an arm64 phone with room to spare. Since version 0.3 it asks less of the processor, so phones such as the Pixel 6 run it too. The setup guide checks all of this for you.</span>
-      <span class="zh">iDroid 需要一部空间充足的 arm64 手机。从 0.3 版开始，它对处理器的要求降低了，Pixel 6 这样的手机也能运行。设置引导会帮你逐项检查。</span>
+      <span class="en">iDroid-Pad needs an arm64 Android tablet and room for the iPadOS firmware. Setup checks the device requirements.</span>
+      <span class="zh">iDroid-Pad 需要 arm64 安卓平板和足够的固件空间。安装向导会检查设备要求。</span>
     </p>
     <div class="req">
       <table class="reveal">
@@ -615,10 +605,10 @@ footer p { margin: 6px 0; max-width: 60em; }
       <div class="note reveal">
         <h3><span class="en">What to expect today</span><span class="zh">现阶段能做什么</span></h3>
         <ul>
-          <li><span class="en">Boots to the Home Screen; built-in apps such as Settings and Safari open.</span><span class="zh">能启动到主屏幕，能打开“设置”、Safari 等系统自带应用。</span></li>
-          <li><span class="en">iOS is online through your phone's network connection.</span><span class="zh">iOS 通过手机的网络连接上网。</span></li>
+          <li><span class="en">The iPadOS Home Screen renders on the tested OPD2515 tablet. Built-in app compatibility is still under test.</span><span class="zh">OPD2515 平板已实测进入 iPadOS 主屏幕。系统应用兼容性仍在测试。</span></li>
+          <li><span class="en">iPadOS uses the tablet's network connection. App connectivity is still under test.</span><span class="zh">iPadOS 使用平板的网络连接，应用联网仍在测试。</span></li>
           <li><span class="en">Touch, edge gestures, volume keys and sound work.</span><span class="zh">触控、边缘手势、音量键和声音都能用。</span></li>
-          <li><span class="en">Hardware rendering at up to 120 Hz on supported GPUs (tested on Qualcomm Adreno).</span><span class="zh">在支持的 GPU 上硬件渲染，最高 120 Hz（已在高通 Adreno 上测试）。</span></li>
+          <li><span class="en">Vulkan hardware rendering has been tested on the OPD2515 tablet.</span><span class="zh">已在 OPD2515 平板上测试 Vulkan 硬件渲染。</span></li>
           <li><span class="en">iOS keeps running when you switch away; force-stopping the app shuts it down.</span><span class="zh">切到别的应用时 iOS 继续运行；强行停止应用就会关机。</span></li>
         </ul>
         <p style="margin: 14px 0 0"><span class="en">iDroid is a work in progress: expect rough edges, things that don't work yet, and changes.</span><span class="zh">iDroid 还在开发中：会有粗糙的地方、还不能用的功能，也会经常变化。</span></p>
@@ -658,7 +648,7 @@ footer p { margin: 6px 0; max-width: 60em; }
       </details>
       <details>
         <summary><span class="en">Why 50 GB of storage?</span><span class="zh">为什么要 50 GB 存储空间？</span></summary>
-        <p><span class="en">The firmware is a whole phone's system: unpacked and prepared, iOS takes over 20 GB, and setup needs room for the download beside it while it works. With an IPSW file already on the phone there is nothing to download, and about 39 GB is enough.</span><span class="zh">固件是一整部手机的系统：解包准备好之后 iOS 要占 20 多 GB，安装过程中下载的文件也要同时放得下。如果手机上已经有 IPSW 文件，就不用下载，约 39 GB 就够。</span></p>
+        <p><span class="en">The firmware contains a complete iPadOS system: unpacked and prepared, iOS takes over 20 GB, and setup needs room for the download beside it while it works. With an IPSW file already on the phone there is nothing to download, and about 39 GB is enough.</span><span class="zh">固件包含完整的 iPadOS 系统：解包准备好之后 iOS 要占 20 多 GB，安装过程中下载的文件也要同时放得下。如果手机上已经有 IPSW 文件，就不用下载，约 39 GB 就够。</span></p>
       </details>
       <details>
         <summary><span class="en">Is iDroid affiliated with Apple or Google?</span><span class="zh">iDroid 和 Apple 或 Google 有关系吗？</span></summary>
@@ -720,7 +710,7 @@ footer p { margin: 6px 0; max-width: 60em; }
       if (!a.dataset.enHref) a.dataset.enHref = a.getAttribute('href');
       a.setAttribute('href', l === 'zh' ? a.dataset.zhHref : a.dataset.enHref);
     });
-    document.title = l === 'zh' ? 'iDroid — 打开 App，就是 iOS' : "iDroid — Open an app. You're in iOS.";
+    document.title = l === 'zh' ? 'iDroid — 打开 App，就是 iOS' : "iDroid-Pad — iPad mini on Android";
   }
   var saved = null;
   try { saved = localStorage.getItem('lang'); } catch (e) {}

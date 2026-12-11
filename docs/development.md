@@ -143,7 +143,7 @@ host scripts. To add a new patch to the shared cache:
 2. Apply it incrementally to an already-prepared cache without re-unpacking the firmware:
    ```sh
    scripts/build-fwprep.sh host
-   build/host/fwprep cache -patch-only work/cache/24B156
+   build/host/fwprep cache -patch-only work/cache/24B8156
    ```
    On a device, point `-patch-only` at
    `root/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld`.
