@@ -5,11 +5,13 @@
 //   ikernel --root DIR [--log trap,missing,load,vm,path] [-e KEY=VALUE]... /guest/path [args...]
 #include <cstdint>
 #include <dirent.h>
+#include <signal.h>
 #include <unistd.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include "battery.h"
 #include "gpu.h"
@@ -21,8 +23,10 @@
 #include "signals.h"
 #include "threads.h"
 #include "ipc.h"
+#include "iokit.h"
 #include "shm.h"
 #include "proc.h"
+#include "iokit.h"
 #include "iosurface.h"
 #include "iokit.h"
 #include "memobj.h"
@@ -38,7 +42,7 @@ namespace {
 
 void usage() {
   fprintf(stderr,
-          "usage: ikernel --root DIR [--log trap,missing,load,vm,path] [-e KEY=VALUE]... "
+          "usage: ikernel --root DIR [--log trap,missing,load,vm,path] [--log-only PROG,...] [-e KEY=VALUE]... "
           "[--panel-port N] [--refresh HZ] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... "
           "[--scratch DIR] [--battery-socket PATH] "
           "/guest/program [args...]\n");
@@ -50,7 +54,7 @@ uint32_t parse_log(const char* s) {
   struct { const char* n; Log l; } kNames[] = {
       {"trap", Log::kTrap}, {"missing", Log::kMissing}, {"load", Log::kLoad},
       {"vm", Log::kVm}, {"path", Log::kPath}, {"enter", Log::kEnter}, {"caller", Log::kCaller},
-      {"frames", Log::kFrames}};
+      {"frames", Log::kFrames}, {"signals", Log::kSignals}};
   char buf[256];
   snprintf(buf, sizeof buf, "%s", s);
   for (char* tok = strtok(buf, ","); tok; tok = strtok(nullptr, ","))
@@ -93,8 +97,13 @@ int main(int argc, char** argv) {
     if (!strcmp(argv[i], "--root") && i + 1 < argc) root = argv[++i];
     else if (!strcmp(argv[i], "--log") && i + 1 < argc) g_log_mask |= parse_log(argv[++i]);
     else if (!strcmp(argv[i], "-e") && i + 1 < argc && nenv < 62) envs[nenv++] = argv[++i];
-    else if (!strcmp(argv[i], "--guest-env") && i + 1 < argc && proc::g_nguest_env < 16)
+    else if (!strcmp(argv[i], "--guest-env") && i + 1 < argc) {
+      if (proc::g_nguest_env == proc::kGuestEnvLimit) {
+        fprintf(stderr, "ikernel: --guest-env accepts up to %d options\n", proc::kGuestEnvLimit);
+        return 2;
+      }
       proc::g_guest_env[proc::g_nguest_env++] = argv[++i];
+    }
     else if (!strcmp(argv[i], "--probe-after") && i + 1 < argc) g_probe_after = static_cast<uint32_t>(atoi(argv[++i]));
     else if (!strcmp(argv[i], "--poke") && i + 1 < argc) {
       char* end;
@@ -137,7 +146,10 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--gpu") && i + 1 < argc) gpu_host = argv[++i];
     else if (!strcmp(argv[i], "--gpu-not") && i + 1 < argc) gpu::keep_from(argv[++i]);
     else if (!strcmp(argv[i], "--scratch") && i + 1 < argc) scratch = argv[++i];
-    else if (!strcmp(argv[i], "--only") && i + 1 < argc) snprintf(g_log_only, sizeof g_log_only, "%s", argv[++i]);
+    else if ((!strcmp(argv[i], "--only") || !strcmp(argv[i], "--log-only")) && i + 1 < argc) {
+      proc::g_filter_guest_env = !strcmp(argv[i], "--only");
+      snprintf(g_log_only, sizeof g_log_only, "%s", argv[++i]);
+    }
     else usage();
   }
   if (!root || i >= argc) usage();
@@ -148,6 +160,14 @@ int main(int argc, char** argv) {
   log_init();
   if (scratch) path::set_shm_parent(scratch);
   path::set_root(root);
+  {
+    // The volume link's socket, beside the root (the app's files directory): a filesystem
+    // socket there is this app's alone, its directory being 0700.
+    std::string d(root);
+    size_t slash = d.find_last_of('/');
+    if (slash != std::string::npos) d.resize(slash);
+    hostlink::g_volume_socket = strdup((d + "/volume.sock").c_str());
+  }
   {
     // A boot starts with no POSIX shared memory objects.
     const char* cmd = path::shm_dir();
@@ -164,6 +184,7 @@ int main(int argc, char** argv) {
   shm::init();
   iokit::init_panel_power();
   battery::init();  // before the first fork: every guest process reads the same report
+  iokit::init();
   if (battery_socket && hostlink::serve_battery(battery_socket) && !battery::wait_for_report())
     logf("ikernel: battery link: no initial reading");
   // launchd is pid 1; other first programs (tests) get an ordinary pid, since pid 1
@@ -173,6 +194,7 @@ int main(int argc, char** argv) {
   proc::init_first(first_pid);
   memobj::init();
   iosurface::init();
+  iokit::init_input();
   // A GPU device recorded on a host: the accelerator Metal finds answers for it.
   if (gpu_host ? !gpu::use_host(gpu_host) : gpu_record && !gpu::use_record(gpu_record)) exit(2);
   vm::reserve_all();

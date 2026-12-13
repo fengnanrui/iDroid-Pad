@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: iDroid-Pad contributors <idroid@localhost>
+Date: Sat, 12 Dec 2026 06:01:23 +0800
+Subject: [PATCH] Share the alpha plane of a surface-backed XR10 texture view
+
+Reuse both images for same-format 2D views, including the separate alpha
+attachment and its sampled descriptor. Exercise reading and rendering
+through the view over the original surface buffer.
+
+---
+ .../src/tests/two_plane_targets.rs                 |  8 ++++--
+ crates/metal2vulkan-runtime/src/texture.rs         | 32 ++++++++++++++++------
+ 2 files changed, 30 insertions(+), 10 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/tests/two_plane_targets.rs b/crates/metal2vulkan-runtime/src/tests/two_plane_targets.rs
+index 69d2c1e..f9631da 100644
+--- a/crates/metal2vulkan-runtime/src/tests/two_plane_targets.rs
++++ b/crates/metal2vulkan-runtime/src/tests/two_plane_targets.rs
+@@ -670,7 +670,7 @@ mod on_device {
+         let cleared = codes(CLEAR.map(|v| through_half(v as f32)));
+         each_device("two-plane surface", |name, _, device| {
+             let state = state(name, &device, &d);
+-            let _textures = (device.grant_indices(IndexClass::Texture, 1, 2))
++            let _textures = (device.grant_indices(IndexClass::Texture, 1, 3))
+                 .unwrap_or_else(|e| panic!("{name}: {e}"));
+             let align = |format| {
+                 (device.minimum_linear_texture_alignment(format))
+@@ -727,6 +727,10 @@ mod on_device {
+                 through, filled,
+                 "{name}: the alpha plane's bytes through a read"
+             );
++            let view = surfaced
++                .new_texture_view(TWO, TextureType::Type2D, 0..1, 0..1, Some(3))
++                .unwrap_or_else(|e| panic!("{name}: the surface texture's view: {e}"));
++            assert_eq!(plane_bytes(name, &device, &reads, &view), filled);
+             // The clear alone.
+             let other = target(&device, 2);
+             let source = texture(
+@@ -734,7 +738,7 @@ mod on_device {
+                 PixelFormat::RGBA32Float,
+                 TextureUsage::RENDER_TARGET,
+             );
+-            let colors = [Some(&surfaced), Some(&source), Some(&other)];
++            let colors = [Some(&view), Some(&source), Some(&other)];
+             let queue = device.new_command_queue(4).expect("a queue");
+             let command_buffer = queue.command_buffer().expect("a command buffer");
+             let encoder = (command_buffer.render_command_encoder(&pass(&colors, Some(CLEAR))))
+diff --git a/crates/metal2vulkan-runtime/src/texture.rs b/crates/metal2vulkan-runtime/src/texture.rs
+index 0aafd35..cce9e8f 100644
+--- a/crates/metal2vulkan-runtime/src/texture.rs
++++ b/crates/metal2vulkan-runtime/src/texture.rs
+@@ -6081,9 +6081,8 @@ impl Texture {
+         if p.storage_mode == StorageMode::Memoryless {
+             return Err(Error::Refused(Refusal::MemorylessView));
+         }
+-        // A view of a texture whose alpha plane over a surface is a texture of its own is refused
+-        // below where shaders read it or a pass renders it, as a view of a texture whose image
+-        // holds no second plane is.
++        // An XR10 surface's alpha plane can be shared by a same-format 2D view. YCbCr
++        // surfaces use a different sampled representation and do not take this path.
+         if inner.planes.is_some() && inner.alpha_plane().is_none() {
+             return Err(Error::Unsupported(Gap::YCbCrPlanes {
+                 pixel_format: p.pixel_format,
+@@ -6187,8 +6186,15 @@ impl Texture {
+         // does not make.
+         let reaches = plan.read || plan.usage.contains(vk::ImageUsageFlags::COLOR_ATTACHMENT);
+         let second = formats::second_plane(pixel_format).is_some();
++        let surface_alpha = inner
++            .alpha_plane()
++            .filter(|_| pixel_format == p.pixel_format && texture_type == T::Type2D);
+         let own_plane = second && pixel_format == p.pixel_format && inner.imaged().plane.is_some();
+-        if (second || inner.imaged().plane.is_some()) && reaches && !own_plane {
++        if (second || inner.imaged().plane.is_some())
++            && reaches
++            && !own_plane
++            && surface_alpha.is_none()
++        {
+             return gap(TextureViewKind::SecondPlane);
+         }
+         plane_read(&d, &plan)?;
+@@ -6303,7 +6309,9 @@ impl Texture {
+             .imaged()
+             .plane
+             .as_ref()
+-            .filter(|_| own_plane && plan.read);
++            .filter(|_| own_plane)
++            .or_else(|| surface_alpha.map(|alpha| alpha.inner.imaged()))
++            .filter(|_| plan.read);
+         let plane = planes.zip(plan.second_of(&d).and_then(|second| second.sampled));
+         let plane_view = |(plane, (components, aspect)): (&Arc<Image>, _)| {
+             // SAFETY: the plane is bound, of its format, with the sampled usage where shaders read
+@@ -6424,7 +6432,15 @@ impl Texture {
+             levels: Mutex::new(None),
+             two_plane,
+             normalized_color,
+-            planes: None,
++            // The view owns its sampled descriptor above and shares the original alpha
++            // texture for attachments and hazards. It owns no second sampled image view here.
++            planes: surface_alpha.map(|alpha| {
++                Box::new(Planes {
++                    plane: alpha.clone(),
++                    render_target: Mutex::new(None),
++                    element: None,
++                })
++            }),
+         };
+         Ok(Texture {
+             inner: Arc::new(view),
+@@ -8518,8 +8534,9 @@ impl Buffer {
+     /// lane, is the texture's element of the second-plane array, from which a function lowered for
+     /// the texture reads its alpha; a pass renders the texture's colour words and its alpha plane,
+     /// as two colour attachments, into the buffer's bytes (or the copies' images, which go back to
+-    /// them). Its copies move its colour words alone, as Metal's do; a view of it that shaders read
+-    /// or a pass renders is [`Gap::TextureView`] of [`TextureViewKind::SecondPlane`].
++    /// them). Its copies move its colour words alone, as Metal's do. A same-format 2D view
++    /// shares both images, with its own sampled descriptor. Other views that shaders read
++    /// or a pass renders are [`Gap::TextureView`] of [`TextureViewKind::SecondPlane`].
+     ///
+     /// Err: [`Gap::TextureFormat`] for a format not held as its planes; [`Gap::YCbCrPlanes`] on a
+     /// device whose limits hold no second-plane array (`DeviceProfile::second_planes`), and for a

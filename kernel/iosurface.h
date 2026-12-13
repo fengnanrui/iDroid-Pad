@@ -20,6 +20,8 @@ struct Plane {
   uint64_t width, height, offset, bytes_per_row, size;
   uint16_t bytes_per_element;
   uint8_t element_width, element_height;
+  bool has_base = false;
+  uint64_t base = 0;
 };
 
 // The creation properties that decide a surface's layout (0: derive it).
@@ -30,6 +32,9 @@ struct Props {
   uint8_t element_width, element_height;
   Plane planes[4];
 };
+
+// Derives missing stride/size fields and checks that explicit strides and sizes hold every row's elements.
+bool layout(Props& p);
 
 // Creates the shared table (first process, before any fork).
 void init();

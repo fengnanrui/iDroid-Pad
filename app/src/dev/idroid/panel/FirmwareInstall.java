@@ -31,17 +31,13 @@ final class FirmwareInstall {
     /**
      * The steps fwprep reports, with their weight in the whole (bytes it writes, or the
      * like): the System volume and the cryptex are what take the time. The two sizes are
-     * this firmware's (FirmwareDownload's build).
+     * the firmware's (Device.installWeights).
      */
     private static final String[] STEPS = {"system", "cryptex", "exclave", "cache", "registry", "data"};
-    private static final long EXCLAVE_ASSET_BYTES = 22_444_836L;
-    private static final long[] WEIGHTS = {14_487_942_246L, 7_641_786_443L, EXCLAVE_ASSET_BYTES, 1_500_000_000L, 10_000_000L, 300_000_000L};
-    static final long TOTAL;
-    static long total() { return status.total; }
-    static {
-        long t = 0;
-        for (long w : WEIGHTS) t += w;
-        TOTAL = t;
+    private static final long EXCLAVE_ASSET_BYTES = Device.TABLET.installWeights[2];
+
+    static long total() {
+        return status.total;
     }
 
     enum Phase { IDLE, RUNNING, DONE, FAILED }
@@ -50,29 +46,33 @@ final class FirmwareInstall {
         volatile Phase phase = Phase.IDLE;
         volatile int step = -1;     // index in STEPS
         volatile long done;         // in status.total's units
-        volatile long total = TOTAL;
+        volatile long total = Device.TABLET.installTotal();
         volatile double rate;       // units a second, smoothed
         volatile String error;
+        volatile boolean copyingBackup;
     }
 
     static final Status status = new Status();
 
     private final Context context;
     private final Uri local;
+    private final boolean backup;
     private volatile Process process;
     private volatile boolean stopped;
 
     FirmwareInstall(Context c) {
-        this(c, null);
+        this(c, null, false);
     }
 
-    FirmwareInstall(Context c, Uri local) {
+    FirmwareInstall(Context c, Uri local, boolean backup) {
         context = c.getApplicationContext();
         this.local = local;
+        this.backup = backup;
     }
 
     static boolean ready(Context c) {
         if (!Kernel.hasFirmware(c)) return false;
+        if (Device.current(c) != Device.TABLET) return true;
         File assets = new File(Kernel.home(c),
                 "root/private/preboot/Cryptexes/ExclaveOS/System/ExclaveKit/System/Library");
         for (String dir : new String[] {"PrivateFrameworks/SILManagerAssets.framework",
@@ -101,23 +101,37 @@ final class FirmwareInstall {
 
     /** Runs the install to its end; returns whether the root is in place. */
     boolean run() {
+        final Device device = Device.current(context);
+        final long[] WEIGHTS = device.installWeights;
         status.phase = Phase.RUNNING;
         status.step = -1;
         status.done = 0;
         status.rate = 0;
         status.error = null;
-        boolean repair = Kernel.hasFirmware(context);
-        status.total = repair ? EXCLAVE_ASSET_BYTES : TOTAL;
+        boolean repair = device == Device.TABLET && Kernel.hasFirmware(context);
+        status.total = repair ? EXCLAVE_ASSET_BYTES : device.installTotal();
         File home = Kernel.home(context), root = new File(home, "root"), staging = staging(context);
         String libs = context.getApplicationInfo().nativeLibraryDir;
         String lastError = null;
-        File socketPath = local == null ? null : new File(home, "ipsw-" + UUID.randomUUID().toString().substring(0, 12) + ".sock");
-        try (ParcelFileDescriptor fd = local == null ? null : context.getContentResolver().openFileDescriptor(local, "r")) {
-            if (local != null && fd == null) throw new IOException("Cannot open local IPSW");
+        File socketPath = local == null || backup ? null : new File(home, "ipsw-" + UUID.randomUUID().toString().substring(0, 12) + ".sock");
+        File input = backup ? new File(home, "firmware.restore") : FirmwareDownload.dir(context);
+        try (ParcelFileDescriptor fd = socketPath == null ? null : context.getContentResolver().openFileDescriptor(local, "r")) {
+            if (socketPath != null && fd == null) throw new IOException("Cannot open local IPSW");
+            if (backup) {
+                if (device != Device.TABLET || repair) throw new IOException("Mini 8 backup requires a fresh tablet setup");
+                status.copyingBackup = true;
+                status.total = FirmwareBackup.TOTAL;
+                if (!deleteTree(input)) throw new IOException("Cannot remove a previous temporary restore");
+                FirmwareBackup.copy(context, local, input, () -> stopped, n -> status.done = n);
+                status.done = 0;
+                status.total = device.installTotal();
+                status.copyingBackup = false;
+            }
             ProcessBuilder b = new ProcessBuilder(libs + "/libfwprep.so", "install",
-                    "-firmware", FirmwareDownload.dir(context).getPath(),
+                    "-firmware", input.getPath(),
                     "-root", staging.getPath(), "-keep",
-                    "-ikernel", libs + "/libikernel.so")
+                    "-ikernel", libs + "/libikernel.so",
+                    "-device", device.model)
                     .directory(home)
                     .redirectError(new File(home, "fwprep.log"));
             if (repair) {
@@ -178,7 +192,7 @@ final class FirmwareInstall {
             return true;
         } catch (IOException | InterruptedException | RuntimeException e) {
             Log.e(TAG, "firmware install failed (files/fwprep.log)", e);
-            status.error = e.getMessage();
+            status.error = explainFailure(e.getMessage(), device, input);
             status.phase = stopped ? Phase.IDLE : Phase.FAILED;
             return false;
         } finally {
@@ -188,9 +202,11 @@ final class FirmwareInstall {
                 try { p.waitFor(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             }
             process = null;
+            status.copyingBackup = false;
             if (socketPath != null) socketPath.delete();
             if (local != null) {
-                new File(FirmwareDownload.dir(context), "DeviceTree.j510ap.im4p.local").delete();
+                if (backup) deleteTree(input);
+                else new File(FirmwareDownload.dir(context), device.deviceTree() + ".local").delete();
                 if (status.phase != Phase.DONE) deleteTree(staging);
             }
         }
@@ -218,6 +234,24 @@ final class FirmwareInstall {
             }
         }
         throw new IOException("Firmware descriptor handoff failed", last);
+    }
+
+    // A verified backup or user-selected IPSW must never be deleted on an
+    // integrity failure. Name the affected member, including late AEA reads.
+    private String explainFailure(String message, Device device, File input) {
+        if (message == null) return null;
+        String[] parts = message.split(": ");
+        for (int i = 1; i < parts.length; i++) {
+            String cause = parts[i];
+            if (!cause.startsWith("integrity check failed")
+                    && !(cause.startsWith("invalid ") && (cause.endsWith(" HMAC")
+                    || cause.contains(" checksum")))) continue;
+            for (String member : device.members) {
+                if (!parts[i - 1].equals(new File(input, member).getPath())) continue;
+                return context.getString(R.string.install_corrupt_member, member);
+            }
+        }
+        return message;
     }
 
     private static int indexOf(String step) {

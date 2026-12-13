@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: iDroid-Pad contributors <idroid@localhost>
+Date: Sun, 13 Dec 2026 09:06:00 +0800
+Subject: [PATCH] Sign extend YCbCr weights and preserve 444 texel centres
+
+The Adreno 840 produced unsigned green coefficients in integer reads,
+and sampled adjacent colours even at 4K texel centres. Preserve fractional
+samples and chroma siting on 420. Tested against ycbcr_planes on OPD2515.
+
+---
+diff --git a/crates/metal2vulkan/src/lower/texture/planes.rs b/crates/metal2vulkan/src/lower/texture/planes.rs
+index e9368916fdc2c915d33a17809ed8bbdc1f589522..ee1501407f6ae888ace0cd7ee83b11e2ad501433 100644
+--- a/crates/metal2vulkan/src/lower/texture/planes.rs
++++ b/crates/metal2vulkan/src/lower/texture/planes.rs
+@@ -743,6 +743,15 @@ fn converted_codes(
+     let cri = fb.convert(ConvOp::Bitcast, cr, i)?;
+     let cri = fb.binary(BinOp::ISub, cri, k512)?;
+     let [kb, kr] = weights(fb, held, false)?;
++    // Some mobile drivers zero extend a selected negative 16-bit coefficient.
++    // Sign extend each lane of the selected integer matrix before multiplying.
++    let shift = lanes(fb, i, &[16; 3])?;
++    let mut signed = |v| -> BResult<SValue> {
++        let low = fb.binary(BinOp::ShiftLeftLogical, v, shift)?;
++        fb.binary(BinOp::ShiftRightArithmetic, low, shift)
++    };
++    let kb = signed(kb)?;
++    let kr = signed(kr)?;
+     let l = fb.composite_construct(iv3, &[l; 3])?;
+     let cbi = fb.composite_construct(iv3, &[cbi; 3])?;
+     let cri = fb.composite_construct(iv3, &[cri; 3])?;
+@@ -1352,7 +1361,29 @@ pub(crate) fn sampled(
+             },
+         )
+     };
+-    either(fb, flags.nearest, 4, nearest, linear)
++    // At a 4:4:4 texel centre both planes select exactly one texel. A
++    // normalized hardware filter may still mix its neighbor at 4K widths.
++    // Use the exact converted texel at the centre, retaining interpolation
++    // off centre and the separate chroma filter for subsampled images.
++    let full_size = subsampled.not(fb)?;
++    let converted = codes_read.not(fb)?;
++    let mut exact = full_size.and(fb, converted)?;
++    if !matches!(exact, Flag::Known(false)) {
++        let half = lanes(fb, f, &[u64::from(0.5f32.to_bits())])?;
++        let tolerance = lanes(fb, f, &[u64::from((1.0f32 / 4096.0).to_bits())])?;
++        for lane in [0, 1] {
++            let c = fb.composite_extract(moved, &[lane])?;
++            let n = fb.composite_extract(luma_size, &[lane])?;
++            let t = fb.binary(BinOp::FMul, c, n)?;
++            let frac = fb.glsl(GlslOp::Fract, &[t])?;
++            let d = fb.binary(BinOp::FSub, frac, half)?;
++            let distance = fb.glsl(GlslOp::FAbs, &[d])?;
++            let on = fb.binary(BinOp::FOrdLessThanEqual, distance, tolerance)?;
++            exact = exact.and(fb, Flag::Read(on))?;
++        }
++    }
++    let direct = flags.nearest.or(fb, exact)?;
++    either(fb, direct, 4, nearest, linear)
+ }
+ 
+ /// The codes (`u32`s, or a `uvecN` of `n` lanes) of the device's values `v` (`f32`s or a `vecN`):

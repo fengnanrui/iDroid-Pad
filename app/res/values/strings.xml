@@ -41,8 +41,11 @@
     <string name="gpu_body">iPadOS draws with this device\'s GPU where it can. Without it, iPadOS draws on the processor: it works, but slowly.</string>
     <string name="gpu_checking">Checking the GPU…</string>
     <string name="gpu_ok">The GPU can draw for iPadOS.</string>
+    <string name="gpu_apps">The GPU can draw the faces and apps of the watch; the screen is put together on the processor.</string>
     <string name="gpu_no_host">This build of the app has no GPU support: iPadOS will draw on the processor.</string>
     <string name="gpu_refused">The GPU cannot draw for iPadOS: iPadOS will draw on the processor (slower).</string>
+    <string name="gpu_detail_missing">The GPU probe detail was not recorded.</string>
+    <string name="gpu_copy">Copy</string>
 
     <string name="background_title">Running in the background</string>
     <string name="background_body">iPadOS is hundreds of processes. Android stops the extra processes of an app beyond 32 (the “phantom process” limit) unless the limit is lifted, and that would stop iPadOS.</string>
@@ -69,7 +72,7 @@
     <string name="vendor_hint">On some phones (Xiaomi, Huawei, OPPO, vivo…) also allow 平板视窗 to auto-start and to run in the background in the system\'s app settings.</string>
 
     <string name="firmware_title">iPadOS firmware</string>
-    <string name="firmware_body">iPadOS %1$s (%2$s) for %3$s, from Apple\'s servers: %4$s to download, only the parts 平板视窗 uses.</string>
+    <string name="firmware_body">%5$s %1$s (%2$s) for %3$s, from Apple\'s servers: %4$s to download, only the parts 平板视窗 uses.</string>
     <string name="firmware_installed">The firmware is installed.</string>
     <string name="firmware_metered">This is a metered connection (mobile data?). The download is %1$s.</string>
     <string name="firmware_download">Download</string>
@@ -81,6 +84,9 @@
     <string name="firmware_waiting">The connection was lost. Trying again in %1$d s…</string>
     <string name="firmware_verifying">Checking the download…</string>
     <string name="firmware_paused">Paused</string>
+    <string name="firmware_cancel">Cancel the download</string>
+    <string name="firmware_cancel_detail">The %1$s downloaded so far will be deleted, and the download will start over from the beginning.</string>
+    <string name="firmware_cancel_confirm">Delete</string>
     <string name="firmware_error">The download failed: %1$s</string>
     <string name="firmware_no_space">Not enough free storage</string>
     <string name="firmware_downloaded">The firmware is downloaded and checked.</string>
@@ -92,6 +98,7 @@
     <string name="install_registry">Describing the hardware</string>
     <string name="install_data">Making the data volume</string>
     <string name="install_start">Prepare</string>
+    <string name="install_corrupt_member">Firmware file %1$s failed its integrity check. The original was kept. Use an intact firmware backup or a local IPSW.</string>
     <string name="install_failed">Preparing failed: %1$s</string>
     <string name="install_keep_open">Estimating the time left…</string>
     <string name="time_left">about %1$s left</string>
@@ -115,13 +122,18 @@
     <string name="ipa_not_zip">%1$s is not an IPA file (not a ZIP archive).</string>
     <string name="ipa_no_payload">%1$s has no app in it (no Payload folder).</string>
     <string name="ipa_no_ios">Set up iPadOS in 平板视窗 first.</string>
+    <string name="ipa_storage_full">Storage filled up while unpacking the IPA. Free space and try again.</string>
     <string name="ipa_no_space">Not enough storage: %1$s needed, %2$s free.</string>
+    <string name="ipa_tablet_only">Switch to the Mini 8 in Settings to install an IPA.</string>
     <string name="ipa_read_failed">Could not read %1$s.</string>
     <string name="pick_ipa">Install IPA</string>
 
     <string name="local_open">Open local IPSW</string>
-    <string name="local_install">Preparing from local IPSW</string>
+    <string name="local_install">Preparing from local firmware</string>
     <string name="local_cancel">Cancel preparation</string>
+    <string name="restore_open">Restore firmware backup</string>
+    <string name="restore_hint">Choose the Mini 8 firmware backup folder in Downloads that contains SHA256SUMS. Restoration uses local files.</string>
+    <string name="restore_copying">Copying and verifying the firmware backup</string>
     <string name="local_hint">Select the original iPad mini (A20 Pro) (Wi-Fi) IPSW from local storage. Small Apple key requests may still be needed.</string>
 
 
@@ -129,6 +141,17 @@
     <string name="settings_title">Settings</string>
     <string name="settings_version">Version %1$s</string>
     <string name="settings_update">Check for updates</string>
+    <string name="settings_device">Device</string>
+    <string name="settings_device_current">running now</string>
+    <string name="settings_device_switch">Switch to %1$s?</string>
+    <string name="settings_device_switch_detail">%1$s is powered off; what is on it stays. A device without firmware yet downloads its own first.</string>
+    <string name="settings_pip">Picture-in-picture</string>
+    <string name="settings_pip_on">On: show the iPad in a small window when you go Home on Android</string>
+    <string name="settings_pip_off">Off: send the iPad to the background when you go Home on Android</string>
+    <string name="settings_watch_charger">Watch on its charger</string>
+    <string name="settings_watch_charger_on">On: it charges with this phone, and shows Nightstand mode when left alone</string>
+    <string name="settings_watch_charger_off">Off: on the wrist, running on its battery</string>
+    <string name="settings_device_busy">A firmware is being downloaded or installed. Pause it or let it finish first.</string>
     <string name="settings_feedback">Report a problem</string>
     <string name="settings_feedback_detail">On GitHub: a bug report, a question or an idea</string>
     <string name="settings_logs">Share logs</string>
@@ -164,4 +187,12 @@
 
     <string name="firmware_exclave_body">Download the missing iPadOS display resources (%1$s). Your installed system and data are kept.</string>
     <string name="install_exclave">Preparing the display resources</string>
+    <string name="crashes_title">App and extension crashes</string>
+    <string name="crashes_detail">View process names, signals and counts on this device</string>
+    <string name="crashes_reading">Reading recent reports…</string>
+    <string name="crashes_scope">Up to %1$d groups from the last %2$d KiB of the guest log, newest first. Only recognized names matching their bundles are included. Counts group reports by process name, type and signal. A crash here can occur while the system keeps running.</string>
+    <string name="crashes_empty">No matching crash reports found.</string>
+    <string name="crashes_failed">Could not read this log. Try again later.</string>
+    <string name="crashes_app">App · %1$s\n%2$s × %3$d</string>
+    <string name="crashes_extension">Extension · %1$s\n%2$s × %3$d</string>
 </resources>

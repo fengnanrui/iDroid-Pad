@@ -27,7 +27,6 @@ std::atomic_flag g_lock = ATOMIC_FLAG_INIT;
 uint64_t g_alloc_cur = 0;  // next-fit page cursor for kAllocHint
 uint64_t g_heap_cur = 0;   // next-fit page cursor for kHeapRangeLo
 
-constexpr int kMaxRoRanges = 256;
 Range g_ro_ranges[kMaxRoRanges];
 int g_nro_ranges = 0;
 uint64_t g_ro_lo = 0, g_ro_hi = 0;

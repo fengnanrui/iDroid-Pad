@@ -21,6 +21,7 @@
 #include "path.h"
 #include "proc.h"
 #include "shm.h"
+#include "signals.h"
 #include "vm.h"
 
 namespace idroid::memobj {
@@ -36,6 +37,7 @@ struct Entry {
   int32_t owner;   // host pid of the process that made it
   int32_t ports;   // kernel-object ports naming it (and 1 while it is being made)
   uint64_t size;
+  Ledger ledger;   // what mach_memory_entry_ownership may give away (memobj.h)
 };
 
 constexpr int kEntries = 4096;
@@ -240,7 +242,7 @@ bool retain(int i, bool* is_immutable = nullptr) {
 
 uint32_t port_for(int i) { return ipc::kobject_port(mig::Kobj::kMemEntry, static_cast<uint64_t>(i)); }
 
-int new_backing(uint64_t len, int* index, bool immutable) {
+int new_backing(uint64_t len, int* index, bool immutable, Ledger ledger = Ledger::kNone) {
   int idx;
   {
     shm::Hold h(g->lock);
@@ -250,7 +252,7 @@ int new_backing(uint64_t len, int* index, bool immutable) {
     for (int pass = 0; pass < 2 && idx < 0; ++pass) {
       for (int i = 1; i < kEntries; ++i)
         if (!g->entries[i].used) {
-          g->entries[i] = {true, immutable, static_cast<int32_t>(getpid()), 1, len};
+          g->entries[i] = {true, immutable, static_cast<int32_t>(getpid()), 1, len, ledger};
           idx = i;
           break;
         }
@@ -408,6 +410,7 @@ bool writable_cow_range(uint64_t addr, uint64_t end) {
 constexpr int kKernInvalidAddress = 1;
 constexpr int kKernProtectionFailure = 2;
 constexpr int kKernResourceShortage = 6;
+constexpr int kKernNoAccess = 8;
 
 // kSnapshot: one private mapping, readable and writable, covers the destination, which a
 // CoW snapshot may replace. kBytes: the bytes are copied into the mappings that are there.
@@ -533,6 +536,74 @@ bool writable_now(uint64_t addr, uint64_t len) {
   return ok;
 }
 
+// Whether a store at addr would succeed now: the word there is put back as it is, in one step
+// with reading it, so no byte changes and another thread's store is not undone. A write that
+// on_write_fault or make_shareable's wait answers is one that succeeds.
+bool can_store(uint64_t addr) {
+  auto* word = reinterpret_cast<uint32_t*>(addr);
+  uint32_t seen = 0;
+  for (int faults = 0;;) {
+    const int r = idroid_guest_cas32(word, &seen, seen);
+    if (r > 0) return true;
+    // Once more: another thread may have made it writable right before our fault was looked at.
+    if (r < 0 && ++faults >= 2) return false;
+  }
+}
+
+// The first byte of [lo, hi) that is in a copy nobody has written to yet; hi if none is.
+uint64_t unwritten_copy(uint64_t lo, uint64_t hi) {
+  if (g_cow_count.load(std::memory_order_relaxed) == 0) return hi;
+  LocalGuard lg;
+  for (int i = 0; i < g_local_used; ++i) {
+    const LocalMap& m = g_local[i];
+    if (m.cow_ro && (m.orig_prot & PROT_WRITE) && m.lo < hi && m.hi > lo) hi = std::max(m.lo, lo);
+  }
+  return hi;
+}
+
+// Why XNU does not zero the mapping at addr (a kern_return_t), or 0 if it does: it leaves a
+// file as it is, whether the mapping is shared with it or private.
+int zero_refusal(uint64_t addr, int prot, bool shared, const char* path) {
+  if (!(logical_prot(addr, prot) & PROT_WRITE)) return mapping_access_failure(addr, prot);
+  while (*path == ' ') ++path;
+  if (*path != '/') return 0;  // anonymous
+  // What is a file on the host only: shared anonymous memory, memory mapped twice, surfaces,
+  // shared memory objects and memory entries (a copy too, once it is written to).
+  if (!strncmp(path, "/dev/", 5) || !strncmp(path, "/memfd:", 7) || !strncmp(path, "/dmabuf", 7) ||
+      strstr(path, "/.ikernel-shm/"))
+    return 0;
+  return shared ? kKernProtectionFailure : kKernNoAccess;
+}
+
+int zero_refused_at(uint64_t addr) {
+  MapInfo mi;
+  if (!map_info(addr, &mi)) return kKernInvalidAddress;
+  const int kr = zero_refusal(addr, mi.prot, mi.shared, mi.path);
+  return kr ? kr : kKernInvalidAddress;  // writable, and past the end of what it maps
+}
+
+// zero() for the writable pages [lo, hi) of whatever mappings are there, in order: each is
+// written over, up to the first that is not to be zeroed.
+int zero_mappings(uint64_t lo, uint64_t hi) {
+  static const uint8_t zeroes[vm::kPage] = {};
+  uint64_t at = lo;
+  int kr = kKernInvalidAddress;
+  visit_maps(lo, [&](uint64_t map_lo, uint64_t map_hi, uint64_t, int prot, bool shared, const char* path) {
+    kr = map_lo > at ? kKernInvalidAddress : zero_refusal(at, prot, shared, path);
+    const uint64_t end = std::min(map_hi, hi);
+    while (!kr && at < end) {
+      const uint64_t n = std::min(vm::round_down(at) + vm::kPage, end) - at;
+      // All of the guest page or none of it: what it maps may end inside.
+      for (uint64_t o = 0; !kr && o < n; o += kHostPage)
+        if (!can_store(at + o)) kr = kKernInvalidAddress;
+      if (!kr) kr = write_guest_bytes(at, zeroes, n);
+      at += n;
+    }
+    return !kr && at < hi;
+  });
+  return kr;
+}
+
 // Copies through a staging buffer: the whole source is read before any destination byte is
 // written, since it may overlap or alias the destination, or fault. A destination the caller
 // has not checked is checked here once the source is known to be good, unless it lies in one
@@ -633,17 +704,39 @@ void port_gone(uint64_t index) {
   __atomic_sub_fetch(&g->entries[index].ports, 1, __ATOMIC_ACQ_REL);
 }
 
+// Several threads can fault on a snapshot before the first one restores
+// write access. Their SIGSEGVs are already pending when the slot disappears.
+// Remember recent restorations under LocalGuard. A late writer can retry once
+// per restoration, without changing the permissions of a newer mapping.
+namespace {
+struct RestoredRange { uint64_t lo, hi, sequence; };
+constexpr size_t kRecent = 16;
+RestoredRange g_restored[kRecent]{};
+uint64_t g_sequence;
+thread_local uint64_t t_retried;
+
+bool restore_write_locked(int i) {
+  const LocalMap m = g_local[i];
+  if (mprotect(reinterpret_cast<void*>(m.lo), m.hi - m.lo, m.orig_prot) != 0) return false;
+  erase_slot_locked(i);
+  ++g_sequence;
+  g_restored[g_sequence % kRecent] = {m.lo, m.hi, g_sequence};
+  return true;
+}
+}  // namespace
+
 bool on_write_fault(uint64_t addr) {
-  if (g_cow_count.load(std::memory_order_relaxed) == 0) return false;
   LocalGuard lg;
   for (int i = 0; i < g_local_used; ++i) {
     LocalMap& m = g_local[i];
     if (m.cow_ro && addr >= m.lo && addr < m.hi) {
       if (!(m.orig_prot & PROT_WRITE)) return false;
-      uint64_t lo = m.lo, hi = m.hi;
-      int prot = m.orig_prot;
-      erase_slot_locked(i);
-      mprotect(reinterpret_cast<void*>(lo), hi - lo, prot);
+      return restore_write_locked(i);
+    }
+  }
+  for (const auto& r : g_restored) {
+    if (r.sequence > t_retried && addr >= r.lo && addr < r.hi) {
+      t_retried = g_sequence;
       return true;
     }
   }
@@ -659,11 +752,7 @@ bool prepare_write(uint64_t addr, uint64_t len) {
   for (int i = g_local_used - 1; i >= 0; --i) {
     LocalMap& m = g_local[i];
     if (m.cow_ro && (m.orig_prot & PROT_WRITE) && m.lo < hi && m.hi > addr) {
-      uint64_t mlo = m.lo, mhi = m.hi;
-      int prot = m.orig_prot;
-      erase_slot_locked(i);
-      mprotect(reinterpret_cast<void*>(mlo), mhi - mlo, prot);
-      changed = true;
+      if (restore_write_locked(i)) changed = true;
     }
   }
   return changed;
@@ -723,6 +812,8 @@ void reset_local() {
   // another parent thread held it at the moment of fork(), matching vm::reset().
   g_local_lock.clear(std::memory_order_relaxed);
   memset(g_local, 0, sizeof g_local);
+  memset(g_restored, 0, sizeof g_restored);
+  g_sequence = t_retried = 0;
   g_local_used = 0;
   g_local_count.store(0, std::memory_order_relaxed);
   g_cow_count.store(0, std::memory_order_relaxed);
@@ -740,6 +831,26 @@ int logical_prot(uint64_t addr, int host_prot) {
     if (m.cow_ro && addr >= m.lo && addr < m.hi) return m.orig_prot;
   }
   return host_prot;
+}
+
+int zero(uint64_t addr, uint64_t size) {
+  // In steps: can_store brings memory in that nobody touched yet, and the step gives it back.
+  constexpr uint64_t kStep = 256 * vm::kPage;
+  const uint64_t end = addr + size;
+  for (uint64_t at = addr; at < end;) {
+    const uint64_t stop = std::min(end, at + kStep);
+    const uint64_t copy = unwritten_copy(at, stop);
+    uint64_t good = at;
+    while (good < copy && can_store(good)) good += vm::kPage;
+    // Private anonymous memory gives its pages back and reads as zeroes. The host refuses
+    // MADV_FREE on any other, changing nothing of it: what that is decides.
+    if (good > at && (madvise(reinterpret_cast<void*>(at), good - at, MADV_FREE) != 0 ||
+                      madvise(reinterpret_cast<void*>(at), good - at, MADV_DONTNEED) != 0))
+      if (int kr = zero_mappings(at, good)) return kr;
+    if (good < stop) return good == copy ? kKernNoAccess : zero_refused_at(good);
+    at = good;
+  }
+  return 0;
 }
 
 int vm_copy(uint64_t src, uint64_t size, uint64_t dst) {
@@ -905,7 +1016,11 @@ int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t pa
   }
 
   int idx = -1;
-  int fd = new_backing(len, &idx, /*immutable=*/!named_create && want_copy);
+  const Ledger ledger = !named_create                    ? Ledger::kNone
+                        : (permission & 0x040000 /*PURGABLE*/) ? Ledger::kPurgeable
+                        : (permission & 0x002000 /*LEDGER_TAGGED*/) ? Ledger::kTagged
+                                                                    : Ledger::kNone;
+  int fd = new_backing(len, &idx, /*immutable=*/!named_create && want_copy, ledger);
   if (fd < 0) return 6;  // KERN_RESOURCE_SHORTAGE
 
   if (!named_create) {
@@ -958,6 +1073,13 @@ int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t pa
   ILOG(kVm, "memory entry %d: %#llx bytes (flags %#x) from %#llx", idx, (unsigned long long)len, permission,
        (unsigned long long)offset);
   return 0;
+}
+
+Ledger ledger_of(uint64_t index) {
+  ensure_table();
+  shm::Hold h(g->lock);
+  if (index == 0 || index >= kEntries || !g->entries[index].used) return Ledger::kNone;
+  return g->entries[index].ledger;
 }
 
 int map_entry(uint64_t index, uint64_t* addr_io, uint64_t size, uint64_t mask, uint32_t flags,

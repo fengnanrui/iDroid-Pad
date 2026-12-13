@@ -26,6 +26,11 @@ public final class InstallActivity extends Activity {
             Toast.makeText(this, R.string.ipa_no_ios, Toast.LENGTH_LONG).show();
             return;
         }
+        // The Mini 8 guest has the installer daemon. The watch does not.
+        if (Device.current(this) != Device.TABLET) {
+            Toast.makeText(this, R.string.ipa_tablet_only, Toast.LENGTH_LONG).show();
+            return;
+        }
         ClipData clip = null;
         for (Uri u : files(getIntent())) {
             String name = Installer.displayName(this, u);

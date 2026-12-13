@@ -38,7 +38,7 @@ func stageExclaveAssets(root string, open func(string) (*image, error)) error {
 	}
 	defer os.RemoveAll(staging)
 	for _, dir := range exclaveAssetDirs {
-		if err := extract(img, dir, filepath.Join(staging, dir), nil, nil); err != nil {
+		if err := extract(img, dir, filepath.Join(staging, dir), extractOptions{}, nil); err != nil {
 			return err
 		}
 	}

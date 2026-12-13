@@ -8,6 +8,7 @@
 //   0               indirect BSD syscall, number in x0, arguments from x1
 //   positive        BSD syscall; on error PSTATE.C is set and x0 = errno
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <ucontext.h>
 
@@ -34,12 +35,34 @@ struct Sys {
 void dispatch(ucontext_t* uc);
 [[noreturn]] void guest_crashed(int sig);
 
+// The guest's memory as XNU's copyin/copyout reach it (bsd_sysctl.cpp): false where the
+// bytes are not the guest's or not mapped, which is EFAULT for the caller.
+bool copy_in(void* dst, uint64_t src, size_t n);
+bool copy_out(uint64_t dst, const void* src, size_t n);
+
+// A path of the guest's as XNU's copyinstr takes it: EFAULT where it cannot be read,
+// ENAMETOOLONG where it does not end within MAXPATHLEN (1024). `out` holds that many bytes.
+inline constexpr size_t kDarwinPathMax = 1024;
+int copy_in_path(uint64_t p, char* out);
+
 // Implemented per family.
 Sys bsd(Ctx& c, int num, const uint64_t* a);
 uint64_t mach(Ctx& c, int num, const uint64_t* a);
 
 // In a forked child: forget the parent's psynch mutex handoffs.
 void reset_sync_after_fork();
+
+// NECP result readiness and lifetime (bsd_net.cpp).
+bool net_ipv4_route();
+void necp_route_event();
+void necp_route_tick();
+void necp_duplicated(int from, int to, bool clofork = false);
+int necp_clofork(int fd, int flags = -1);
+void net_fd_closed(int fd);
+void necp_before_fork();
+void necp_after_fork();
+enum class NecpReset { Fork, Spawn, Exec };
+void necp_reset(NecpReset how);
 
 // The value of an entitlement in a program's code signature (codesign.cpp): false when it
 // is absent or false; otherwise out gets its first string, or "true".

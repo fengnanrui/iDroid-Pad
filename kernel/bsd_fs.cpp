@@ -18,6 +18,7 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
@@ -114,14 +115,18 @@ int fd_guest_path(int fd, char* out) {
 }
 
 // (dirfd, path) -> host path, guest path.
-int at(int64_t dirfd, uint64_t p, bool follow, char* host_out, char* guest_out = nullptr) {
-  const char* g = gstr(p);
-  if (!g) return d::EFAULT_;
+int at_path(int64_t dirfd, const char* g, bool follow, char* host_out, char* guest_out = nullptr) {
   if (g[0] == '/' || static_cast<int32_t>(dirfd) == d::AT_FDCWD_)
     return path::resolve(g, follow, host_out, guest_out);
   char base[path::kMax];
   if (int e = fd_guest_path(static_cast<int>(dirfd), base)) return e;
   return path::resolve(g, follow, host_out, guest_out, base);
+}
+
+int at(int64_t dirfd, uint64_t p, bool follow, char* host_out, char* guest_out = nullptr) {
+  const char* g = gstr(p);
+  if (!g) return d::EFAULT_;
+  return at_path(dirfd, g, follow, host_out, guest_out);
 }
 
 // ---- getattrlist ------------------------------------------------------------------------
@@ -155,6 +160,56 @@ uint32_t cmn_size(int bit) {
   static const uint8_t k[32] = {8 /*NAME ref*/, 4, 8, 4, 4, 8, 8, 8, 4, 16, 16, 16, 16, 16, 32, 4,
                                 4, 4, 4, 4, 4, 4, 8 /*EXT_SEC ref*/, 16, 16, 8, 8, 8 /*FULLPATH ref*/, 16, 4, 4, 20};
   return k[bit];
+}
+
+constexpr uint32_t kTracked = 0x40;  // UF_TRACKED
+constexpr const char* kDocument = "user.idroid.document";
+
+// A tracked document starts with an inode-derived ID. A replacement inherits
+// the destination's ID, so a save by rename need not change that identity.
+uint32_t document_id(const char* path, int fd, bool follow, const struct stat& st) {
+  if (!(d::get_guest_flags(path, fd, follow) & kTracked)) return 0;
+  uint32_t id = 0;
+  ssize_t n = fd >= 0 ? fgetxattr(fd, kDocument, &id, sizeof id)
+                      : (follow ? getxattr(path, kDocument, &id, sizeof id)
+                                : lgetxattr(path, kDocument, &id, sizeof id));
+  if (n == sizeof id && id) return id;
+  id = static_cast<uint32_t>(st.st_ino ^ (st.st_ino >> 32));
+  return id ? id : 1;
+}
+
+// Linux lacks a portable per-inode write counter. Use the content timestamp
+// and size as a revision token, so reads and flag-only changes leave it alone.
+uint32_t write_generation(const struct stat& st) {
+  uint32_t gen = static_cast<uint32_t>(st.st_mtim.tv_sec) * 1000000007u +
+                 static_cast<uint32_t>(st.st_mtim.tv_nsec);
+  gen ^= static_cast<uint32_t>(st.st_size) * 2654435761u;
+  return gen ? gen : 1;
+}
+
+// Only open the two files for a tracked replacement. Keep the descriptors
+// across rename so subsequent changes to either pathname cannot redirect the
+// metadata update. Failed renames leave both files' attributes alone.
+Sys replace_document(const char* src, const char* dst) {
+  if (!(d::get_guest_flags(dst, -1, false) & kTracked)) return host(rename(src, dst));
+  constexpr int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+  int old = open(dst, flags);
+  int next = open(src, flags);
+  struct stat a{}, b{};
+  uint32_t id = 0;
+  if (old >= 0 && next >= 0 && !fstat(old, &a) && !fstat(next, &b) &&
+      S_ISREG(a.st_mode) && S_ISREG(b.st_mode) && a.st_ino != b.st_ino)
+    id = document_id(nullptr, old, false, a);
+  Sys result = host(rename(src, dst));
+  if (!result.err && id && !fsetxattr(next, kDocument, &id, sizeof id, 0)) {
+    if (!d::set_guest_flags(nullptr, next, d::get_guest_flags(nullptr, next) | kTracked)) {
+      d::set_guest_flags(nullptr, old, d::get_guest_flags(nullptr, old) & ~kTracked);
+      fremovexattr(old, kDocument);
+    }
+  }
+  if (old >= 0) close(old);
+  if (next >= 0) close(next);
+  return result;
 }
 
 // clonefile: dst becomes a copy of src, a file, a symbolic link or a whole directory tree,
@@ -336,7 +391,10 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
       case 0x10000: o.put32(st.st_gid); break;  // group
       case 0x20000: o.put32(st.st_mode & 0177777); break;  // ACCESSMASK: va_mode, type bits included
       case 0x40000: o.put32(d::get_guest_flags(fd >= 0 ? nullptr : host_path, fd, !(options & 1))); break;
-      case 0x80000: case 0x100000: o.put32(0); break;
+      case 0x80000: o.put32(options & 0x20 ? write_generation(st) : 0); break;
+      case 0x100000:
+        o.put32(options & 0x20 ? document_id(fd >= 0 ? nullptr : host_path, fd, !(options & 1), st) : 0);
+        break;
       case 0x200000: o.put32(7); break;  // user access: R|W|X
       case 0x400000: o.ref("", 0); break;
       case 0x800000: case 0x1000000: { uint8_t z[16] = {}; o.put(z, 16); break; }
@@ -378,7 +436,7 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
         case 0x8000: o.ref(mnt.from, static_cast<uint32_t>(strlen(mnt.from) + 1)); break;
         case 0x10000: o.put64(0); break;
         case 0x20000: {
-          // capabilities: format, interfaces (valid masks then values)
+          // capabilities: format, interfaces (values then valid masks)
           // As APFS on iOS: persistent ids, symlinks, hard links, sparse, zero runs, case
           // sensitive and preserving, fast statfs, 2TB, hidden files, path from id,
           // decmpfs, 64-bit ids; getattrlist, readdirattr, renames, locks, xattrs, clone.
@@ -387,6 +445,7 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
                               0x2 | 0x8 | 0x80 | 0x100 | 0x200 | 0x400 | 0x800 | 0x4000 | 0x10000 | 0x40000 |
                                   0x80000,
                               0, 0, 0xffffffffu, 0xffffffffu, 0, 0};
+          if (strcmp(mnt.type, "apfs") == 0) caps[0] |= 0x80000 | 0x100000;  // document IDs, write generation
           o.put(caps, 32);
           break;
         }
@@ -437,7 +496,9 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
         case 0x2: case 0x200: o.put64(static_cast<uint64_t>(st.st_size)); break;
         case 0x4: case 0x400: o.put64(static_cast<uint64_t>(st.st_blocks) * 512); break;
         case 0x8: case 0x10: o.put32(4096); break;
-        case 0x20: o.put32(static_cast<uint32_t>(st.st_rdev)); break;
+        case 0x20:  // ATTR_FILE_DEVTYPE
+          o.put32(static_cast<uint32_t>(d::dev_from_linux(st.st_rdev)));
+          break;
         case 0x40: o.put32(0); break;
         case 0x80: o.put32(1); break;
         case 0x100: o.ref("", 0); break;
@@ -456,7 +517,220 @@ int xattr_name(const char* darwin_name, char* out, size_t cap) {
   return n > 0 && static_cast<size_t>(n) < cap ? 0 : d::ENAMETOOLONG_;
 }
 
+// ---- setattrlist ------------------------------------------------------------------------
+
+// The attributes that can be set, the rest being read-only (XNU bsd/sys/attr.h:
+// ATTR_CMN_SETMASK, ATTR_CMN_VOLSETMASK for a volume, ATTR_VOL_SETMASK, ATTR_FILE_SETMASK;
+// a directory and a fork have none), the largest buffer taken (ATTR_MAX_BUFFER), and the
+// options (FSOPT_*).
+constexpr uint32_t kCmnSet = 0x51C7FF00u, kCmnVolSet = 0x00006700u, kVolSet = 0x80002000u, kFileSet = 0x20u;
+constexpr uint64_t kAttrMaxBuffer = 8192;
+constexpr uint64_t kFsoptNoFollow = 0x1, kFsoptUtimesNull = 0x400, kFsoptNoFollowAny = 0x800,
+                   kFsoptResolveBeneath = 0x1000;
+// The two restrictions a lookup can carry (no symbolic link on the way, nothing outside the
+// starting directory) are not ones ikernel can keep: a path is resolved to a host path
+// here (path::resolve) and the host then looks that up again for each operation, so what
+// was checked is not held until the file is changed. A call that asks for one is refused
+// before anything is looked at, not answered as if the restriction held.
+constexpr uint64_t kFsoptRestrictedLookup = kFsoptNoFollowAny | kFsoptResolveBeneath;
+
+// Whether the caller may write the file, by the guest's owner and mode of it (the host's
+// say nothing: every guest user is the one host user).
+bool guest_may_write(const struct stat& st, const proc::Cred& cr) {
+  if (cr.euid == 0) return true;
+  if (st.st_uid == cr.euid) return (st.st_mode & 0200) != 0;
+  if (st.st_gid == cr.egid) return (st.st_mode & 0020) != 0;
+  return (st.st_mode & 0002) != 0;
+}
+
+// setattrlist, fsetattrlist and setattrlistat, in the order of XNU's setattrlist_internal:
+// the file is found first, then the list is validated and the buffer unpacked, the caller
+// is authorized for all of it (vnode_authattr's rules), and only then is anything changed.
+//
+// The file comes as `held`, a descriptor of the file itself that the caller took once and
+// nobody else has: of a path's file one opened with O_PATH, of a descriptor's a duplicate.
+// The file is read, authorized and changed through /proc/self/fd/N, so that neither a name
+// given to another file meanwhile nor a descriptor closed and opened again by another
+// thread can have that file changed with the permission of this one. (A descriptor of a
+// link, which is what O_SYMLINK opens, is the link: nothing here follows, and what Linux
+// refuses such a descriptor directly it does through its name.)
+//
+// Kept: the owner, the group, the mode, the flags, the access and the modification time.
+// The other attributes that can be set (creation, change and backup time, Finder info, an
+// ACL, the protection class, ...) have no place on the host: they are validated, unpacked
+// and dropped, which is what XNU's vnode_setattr does on a file system that has none.
+Sys do_setattrlist(int held, uint64_t alist, uint64_t buf, uint64_t size, uint64_t options) {
+  char host_path[32];
+  snprintf(host_path, sizeof host_path, "/proc/self/fd/%d", held);
+  const int fd = -1;         // the helpers take the name
+  const bool follow = true;  // of host_path, which is the file itself
+  struct stat st;
+  if (fstat(held, &st) != 0) return Sys::fail(d::err(errno));
+
+  uint32_t al[6];  // bitmapcount|reserved, common, vol, dir, file, fork
+  if (!copy_in(al, alist, sizeof al)) return Sys::fail(d::EFAULT_);
+  if ((al[0] & 0xffffu) != 5) return Sys::fail(d::EINVAL_);
+  const uint32_t common = al[1], vol = al[2], dir = al[3], file = al[4], fork = al[5];
+  if (vol ? (vol & ~kVolSet) || (common & ~kCmnVolSet) || file || fork
+          : (common & ~kCmnSet) || dir || (file & ~kFileSet) || fork)
+    return Sys::fail(d::EINVAL_);
+  if (!common && !(vol & ~0x80000000u /*ATTR_VOL_INFO*/) && !dir && !file && !fork) return Sys::ok();
+  if (size > kAttrMaxBuffer) return Sys::fail(d::ENOMEM_);
+  uint8_t data[kAttrMaxBuffer];
+  if (size && !copy_in(data, buf, size)) return Sys::fail(d::EFAULT_);
+
+  // Unpack: the attributes in the order of their bits, each rounded up to 4 bytes.
+  uint64_t off = 0;
+  bool has_times = false, has_uid = false, has_gid = false, has_mode = false, has_flags = false;
+  bool mode_given = false, owner_given = false;
+  struct timespec ts[2] = {{0, UTIME_OMIT}, {0, UTIME_OMIT}};  // access, modification
+  uint32_t new_uid = 0, new_gid = 0, new_mode = 0, new_flags = 0, dropped = 0;
+  for (int b = 0; b < 31; ++b) {
+    if (!(common & (1u << b))) continue;
+    uint32_t sz = (cmn_size(b) + 3) & ~3u;
+    if (off + sz > size) return Sys::fail(d::EINVAL_);
+    const uint8_t* p = data + off;
+    off += sz;
+    auto read_time = [&](struct timespec& out) {
+      // Nanoseconds out of range are not refused: XNU carries them into the seconds
+      // (tests/abi/setattrlist.c). Linux would refuse them, and gives two of them a
+      // meaning of its own (UTIME_NOW, UTIME_OMIT), so they are carried here.
+      int64_t v[2];
+      memcpy(v, p, 16);
+      int64_t carry = v[1] / 1000000000, nsec = v[1] % 1000000000, sec;
+      if (nsec < 0) { nsec += 1000000000; --carry; }
+      // Seconds the carry would take out of range stay where they are.
+      if (__builtin_add_overflow(v[0], carry, &sec)) { sec = v[0]; nsec = carry > 0 ? 999999999 : 0; }
+      out = {static_cast<time_t>(sec), static_cast<long>(nsec)};
+    };
+    switch (1u << b) {
+      case 0x400:  // ATTR_CMN_MODTIME
+        read_time(ts[1]);
+        has_times = true;
+        break;
+      case 0x1000:  // ATTR_CMN_ACCTIME
+        read_time(ts[0]);
+        has_times = true;
+        break;
+      case 0x200: case 0x800: case 0x2000: case 0x10000000:  // CRTIME, CHGTIME, BKUPTIME, ADDEDTIME
+        has_times = true;
+        dropped |= 1u << b;
+        break;
+      case 0x8000: memcpy(&new_uid, p, 4); has_uid = owner_given = true; break;     // ATTR_CMN_OWNERID
+      case 0x10000: memcpy(&new_gid, p, 4); has_gid = owner_given = true; break;    // ATTR_CMN_GRPID
+      case 0x20000: memcpy(&new_mode, p, 4); has_mode = mode_given = true; break;  // ATTR_CMN_ACCESSMASK
+      case 0x40000: memcpy(&new_flags, p, 4); has_flags = true; break;  // ATTR_CMN_FLAGS
+      case 0x400000: {  // ATTR_CMN_EXTENDED_SECURITY
+        // A reference to a kauth_filesec (sys/kauth.h: a magic, the owner's and the group's
+        // 16-byte ids, then the ACL: a count, flags, entries of 24 bytes; a count of -1 is
+        // no ACL, and no entries: the reference's length is that of the whole, a length up
+        // to the count is refused, tests/abi/setattrlist.c). XNU takes none that is not
+        // whole, and neither does this, though the ACL itself is not kept.
+        int32_t ref_off;
+        uint32_t ref_len, magic, count;
+        memcpy(&ref_off, p, 4);
+        memcpy(&ref_len, p + 4, 4);
+        // The data is after its reference: an offset back is refused, wherever it leads.
+        int64_t start = static_cast<int64_t>(p - data) + ref_off;
+        if (ref_off < 0 || start + 44 > static_cast<int64_t>(size)) return Sys::fail(d::EINVAL_);
+        memcpy(&magic, data + start, 4);
+        memcpy(&count, data + start + 36, 4);
+        const bool no_acl = count == 0xffffffffu;
+        uint64_t whole = 44 + (no_acl ? 0 : static_cast<uint64_t>(count) * 24);
+        if (magic != 0x012cc16du || (!no_acl && count > 128) || whole != ref_len ||
+            static_cast<uint64_t>(start) + whole > size)
+          return Sys::fail(d::EINVAL_);
+        dropped |= 1u << b;
+        break;
+      }
+      default: dropped |= 1u << b; break;
+    }
+  }
+  if (vol & 0x2000u /*ATTR_VOL_NAME*/) {
+    if (off + 8 > size) return Sys::fail(d::EINVAL_);
+    ILOG(kMissing, "setattrlist: a volume's name is not kept");
+    return Sys::fail(d::ENOTSUP_);
+  }
+  if (file & kFileSet) return Sys::fail(d::EINVAL_);  // ATTR_FILE_DEVTYPE: XNU refuses it as well
+  if (dropped) ILOG(kMissing, "setattrlist: common attributes %#x are not kept", dropped);
+
+  // Authorize, against the file as it is. A symbolic link's owner and flags cannot be
+  // recorded on the host (darwin.h set_owner), so a link counts as the caller's and keeps
+  // neither.
+  const proc::Cred& cr = proc::cred();
+  d::apply_guest_mode(st, host_path, fd, follow);
+  const bool is_link = S_ISLNK(st.st_mode);
+  const bool root = cr.euid == 0;
+  const bool owner = root || is_link || st.st_uid == cr.euid;
+  // Any time for the owner; for the others only the current one (utimes(NULL), which
+  // libsystem marks with FSOPT_UTIMES_NULL), and only on a file they may write.
+  if (has_times && !owner && (!(options & kFsoptUtimesNull) || !guest_may_write(st, cr)))
+    return Sys::fail(d::EACCES_);
+  new_mode &= 07777u;
+  if (has_mode && new_mode == (st.st_mode & 07777u)) has_mode = false;
+  if (has_mode && !owner) return Sys::fail(d::EACCES_);  // not EPERM: tests/abi/setattrlist.c
+  if (is_link) has_flags = false;
+  const uint32_t old_flags = is_link ? 0 : d::get_guest_flags(host_path, fd, follow);
+  if (has_flags) {
+    if (new_flags == old_flags) has_flags = false;
+    // The upper half (SF_*) is the superuser's.
+    else if (!owner || (!root && ((new_flags ^ old_flags) & 0xffff0000u))) return Sys::fail(d::EPERM_);
+  }
+  // The owner is the superuser's to change; the group the owner's, to one of its own.
+  if (has_uid && new_uid == st.st_uid) has_uid = false;
+  if (has_gid && new_gid == st.st_gid) has_gid = false;
+  if (has_uid && !root) return Sys::fail(d::EPERM_);
+  if (has_gid && !root && (!owner || new_gid != cr.egid)) return Sys::fail(d::EPERM_);
+  // The set-id bits (vnode_authattr): only the superuser makes a file set-user-id for
+  // another user, or set-group-id for a group the caller is not in; and an owner or a
+  // group in the request, the one the file has or another, takes both bits away, unless
+  // the same call gives the mode.
+  if (has_mode && !root &&
+      (((new_mode & S_ISUID) && (has_uid ? new_uid : st.st_uid) != cr.euid) ||
+       ((new_mode & S_ISGID) && (has_gid ? new_gid : st.st_gid) != cr.egid)))
+    return Sys::fail(d::EPERM_);
+  if (owner_given && !mode_given && (st.st_mode & (S_ISUID | S_ISGID)) && !is_link) {
+    new_mode = st.st_mode & 07777u & ~static_cast<uint32_t>(S_ISUID | S_ISGID);
+    has_mode = true;
+  }
+  // A file that is immutable or append-only (UF_IMMUTABLE, UF_APPEND, SF_IMMUTABLE,
+  // SF_APPEND) has nothing else changed, the superuser's or not, except by the call that
+  // changes one of those flags. The host knows nothing of them: they are checked here.
+  constexpr uint32_t kNoChange = 0x2u | 0x4u | 0x20000u | 0x40000u;
+  if ((old_flags & kNoChange) && !(has_flags && ((new_flags ^ old_flags) & kNoChange)) &&
+      (has_times || has_mode || has_uid || has_gid || has_flags))
+    return Sys::fail(d::EPERM_);
+
+  if ((has_uid || has_gid) && !is_link) {
+    if (int e = d::set_owner(host_path, fd, has_uid ? new_uid : st.st_uid, has_gid ? new_gid : st.st_gid, follow))
+      return Sys::fail(e);
+  }
+  if (has_mode) {
+    if (int e = d::set_guest_mode(host_path, fd, new_mode, follow)) return Sys::fail(e);
+  }
+  if (has_flags) {
+    if (int e = d::set_guest_flags(host_path, fd, new_flags, follow)) return Sys::fail(e);
+  }
+  if (ts[0].tv_nsec != UTIME_OMIT || ts[1].tv_nsec != UTIME_OMIT) {
+    if (utimensat(AT_FDCWD, host_path, ts, 0) != 0) return Sys::fail(d::err(errno));
+  }
+  return Sys::ok();
+}
+
 }  // namespace
+
+int copy_in_path(uint64_t p, char* out) {
+  size_t len = 0;
+  while (len < kDarwinPathMax) {
+    // Up to the end of a page at a time (4 KiB: no host page is smaller), so that a string
+    // which ends before an unmapped page is read whole.
+    size_t n = std::min<size_t>(kDarwinPathMax - len, 4096 - ((p + len) & 4095));
+    if (!copy_in(out + len, p + len, n)) return d::EFAULT_;
+    if (memchr(out + len, 0, n)) return 0;
+    len += n;
+  }
+  return d::ENAMETOOLONG_;
+}
 
 // Returns true if n is one of the calls here, with its result in *out.
 // The mount point of the volume with this fsid (nullptr: none).
@@ -551,7 +825,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       if ((e = at(isat ? static_cast<int64_t>(a[0]) : d::AT_FDCWD_, a[isat ? 1 : 0], false, hp))) { *out = Sys::fail(e); return true; }
       bool rmd = isat && (a[2] & d::AT_REMOVEDIR_);
       if (rmd) ILOG(kLoad, "rmdir %s by pid %d", hp, proc::self_pid());
-      *out = host(rmd ? rmdir(hp) : unlink(hp));
+      *out = host(rmd ? rmdir(hp) : path::unlink_file(hp));
       return true;
     }
     case B_rename: case B_renameat: case B_renameatx_np: {
@@ -562,7 +836,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       // RENAME_SWAP 0x2 / RENAME_EXCL 0x4 -> Linux RENAME_EXCHANGE / RENAME_NOREPLACE
       unsigned lf = (fl & 0x2 ? 2u : 0u) | (fl & 0x4 ? 1u : 0u);
       if (fl & ~0x6u) ILOG(kMissing, "renameatx_np flags %#x", fl);
-      *out = host(lf ? syscall(SYS_renameat2, AT_FDCWD, hp, AT_FDCWD, hp2, lf) : rename(hp, hp2));
+      *out = lf ? host(syscall(SYS_renameat2, AT_FDCWD, hp, AT_FDCWD, hp2, lf)) : replace_document(hp, hp2);
       return true;
     }
     case B_symlink: case B_symlinkat: {
@@ -576,7 +850,11 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       bool isat = n == B_linkat;
       if ((e = at(isat ? static_cast<int64_t>(a[0]) : d::AT_FDCWD_, a[isat ? 1 : 0], true, hp)) ||
           (e = at(isat ? static_cast<int64_t>(a[2]) : d::AT_FDCWD_, a[isat ? 3 : 1], false, hp2))) { *out = Sys::fail(e); return true; }
-      *out = host(link(hp, hp2));
+      if (link(hp, hp2) == 0) *out = Sys::ok();
+      else {
+        e = path::link_fallback(hp, hp2, errno);
+        *out = e ? Sys::fail(d::err(e)) : Sys::ok();
+      }
       return true;
     }
     case B_chmod_extended: {
@@ -667,12 +945,16 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       *out = fcntl(static_cast<int>(a[0]), F_GETFD) < 0 ? Sys::fail(d::EBADF_) : Sys::ok();
       return true;
     case B_sync: *out = Sys::ok(); return true;
-    case B_chdir:
-      *out = (e = path::chdir(gstr(a[0]))) ? Sys::fail(e) : Sys::ok();
+    case B_chdir: case B___pthread_chdir:
+      if (!(e = copy_in_path(a[0], gpath))) e = path::chdir(gpath, n == B___pthread_chdir);
+      *out = e ? Sys::fail(e) : Sys::ok();
       return true;
-    case B_fchdir:
-      if ((e = fd_guest_path(static_cast<int>(a[0]), gpath))) { *out = Sys::fail(e); return true; }
-      *out = (e = path::chdir(gpath)) ? Sys::fail(e) : Sys::ok();
+    case B_fchdir: case B___pthread_fchdir:
+      if (n == B___pthread_fchdir && static_cast<int>(a[0]) == -1)
+        e = path::clear_thread_cwd();
+      else if (!(e = fd_guest_path(static_cast<int>(a[0]), gpath)))
+        e = path::chdir(gpath, n == B___pthread_fchdir);
+      *out = e ? Sys::fail(e) : Sys::ok();
       return true;
     case B_pipe: {
       int fds[2];
@@ -784,7 +1066,52 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       *out = do_getattrlist(hp, gpath, a[isat ? 2 : 1], a[isat ? 3 : 2], a[isat ? 4 : 3], opts);
       return true;
     }
-    case B_setattrlist: case B_fsetattrlist: *out = Sys::ok(); return true;
+    case B_setattrlist: case B_setattrlistat: case B_fsetattrlist: {
+      if (n == B_fsetattrlist) {
+        int fd = static_cast<int>(a[0]);
+        // The file as it is now, whatever becomes of the number meanwhile.
+        int held = fd < 0 ? -1 : fcntl(fd, F_DUPFD_CLOEXEC, 0);
+        if (held < 0) { *out = Sys::fail(d::EBADF_); return true; }
+        // Of a file: XNU refuses what is no vnode (a socket, a pipe, a kqueue) before it reads
+        // the list. Those have no path on the host either: /proc names them "kind:[...]".
+        char link[32], target[8];
+        snprintf(link, sizeof link, "/proc/self/fd/%d", held);
+        if (readlink(link, target, sizeof target) > 0 && target[0] != '/') *out = Sys::fail(d::EINVAL_);
+        else *out = do_setattrlist(held, a[1], a[2], a[3], a[4]);
+        close(held);
+        return true;
+      }
+      bool isat = n == B_setattrlistat;
+      int64_t dirfd = isat ? static_cast<int64_t>(a[0]) : d::AT_FDCWD_;
+      uint64_t opts = isat ? a[5] : a[4];
+      if (opts & kFsoptRestrictedLookup) {
+        ILOG(kMissing, "%s: lookup options %#llx are not kept", bsd_name(n),
+             static_cast<unsigned long long>(opts & kFsoptRestrictedLookup));
+        *out = Sys::fail(d::ENOTSUP_);
+        return true;
+      }
+      char name[kDarwinPathMax];
+      if ((e = copy_in_path(a[isat ? 1 : 0], name))) { *out = Sys::fail(e); return true; }
+      // A path that ends in a slash names a directory: a link there is followed, and
+      // anything else is ENOTDIR (the resolver drops the slash).
+      size_t len = strlen(name);
+      const bool dir_only = len > 0 && name[len - 1] == '/';
+      const bool follow = dir_only || !(opts & kFsoptNoFollow);
+      // A relative path starts from a directory: a descriptor of anything else is ENOTDIR,
+      // before ".." could make a sibling's name of the file's own.
+      if (name[0] != '/' && static_cast<int32_t>(dirfd) != d::AT_FDCWD_) {
+        struct stat ds;
+        if (fstat(static_cast<int>(dirfd), &ds) != 0) { *out = Sys::fail(d::EBADF_); return true; }
+        if (!S_ISDIR(ds.st_mode)) { *out = Sys::fail(d::ENOTDIR_); return true; }
+      }
+      if ((e = at_path(dirfd, name, follow, hp))) { *out = Sys::fail(e); return true; }
+      // The file itself, held from here to the last change (do_setattrlist).
+      int held = open(hp, O_PATH | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW) | (dir_only ? O_DIRECTORY : 0));
+      if (held < 0) { *out = Sys::fail(d::err(errno)); return true; }
+      *out = do_setattrlist(held, a[isat ? 2 : 1], a[isat ? 3 : 2], a[isat ? 4 : 3], opts);
+      close(held);
+      return true;
+    }
     case B_shm_open: case B_shm_unlink: {
       // POSIX shared memory objects: files shared by every process through the host
       // file system.
@@ -896,7 +1223,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
           uint64_t left = a[3] - used;
           alignas(8) uint8_t rec[8192];
           Sys r = do_getattrlist(ch, cg, a[1], reinterpret_cast<uint64_t>(rec), sizeof rec - 8,
-                                 1 /*NOFOLLOW*/ | (a[4] & 0x8 /*FSOPT_PACK_INVAL_ATTRS*/));
+                                 1 /*NOFOLLOW*/ | (a[4] & 0x28 /*PACK_INVAL_ATTRS, ATTR_CMN_EXTENDED*/));
           uint32_t len = 0;
           memcpy(&len, rec, 4);
           // Records are 8-byte aligned and their length includes the padding (fts walks

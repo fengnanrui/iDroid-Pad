@@ -69,7 +69,7 @@ int err(int e) {
   }
 }
 
-int open_flags_to_linux(int d) {
+int open_flags_to_linux(int d, const char* host_path) {
   int l = d & O_ACCMODE_;
   if (d & O_NONBLOCK_) l |= O_NONBLOCK;
   if (d & O_APPEND_) l |= O_APPEND;
@@ -81,8 +81,23 @@ int open_flags_to_linux(int d) {
   if (d & O_DIRECTORY_) l |= O_DIRECTORY;
   if (d & O_DSYNC_) l |= O_DSYNC;
   if (d & O_CLOEXEC_) l |= O_CLOEXEC;
-  if (d & O_SYMLINK_) l |= O_PATH | O_NOFOLLOW;
+  if (d & O_SYMLINK_) {
+    // O_SYMLINK opens regular files normally. O_PATH would make fremovexattr
+    // fail with EBADF when BrowserEngineKit marks a completed download syncable.
+    // Keep O_NOFOLLOW even if a link replaces the file between lstat and open.
+    l |= O_NOFOLLOW;
+    struct stat st;
+    if (!host_path || lstat(host_path, &st) != 0 || !S_ISREG(st.st_mode)) l |= O_PATH;
+  }
   return l;
+}
+
+int32_t dev_from_linux(uint64_t dev) {
+  // Linux: the major in bits 8..19, the minor in bits 0..7 and 20..31.
+  uint32_t major = static_cast<uint32_t>((dev >> 8) & 0xfff);
+  uint32_t minor = static_cast<uint32_t>((dev & 0xff) | ((dev >> 12) & 0xfff00));
+  // Darwin keeps 8 bits of major and 24 of minor; no device here has a major over 255.
+  return static_cast<int32_t>(((major & 0xff) << 24) | (minor & 0xffffff));
 }
 
 void stat_from_linux(const struct ::stat& s, stat64_* o) {
@@ -94,7 +109,7 @@ void stat_from_linux(const struct ::stat& s, stat64_* o) {
   // The guest owner (apply_guest_mode), not the host's.
   o->uid = s.st_uid;
   o->gid = s.st_gid;
-  o->rdev = static_cast<int32_t>(s.st_rdev);
+  o->rdev = dev_from_linux(s.st_rdev);
   o->atime = {s.st_atim.tv_sec, s.st_atim.tv_nsec};
   o->mtime = {s.st_mtim.tv_sec, s.st_mtim.tv_nsec};
   o->ctime = {s.st_ctim.tv_sec, s.st_ctim.tv_nsec};
@@ -155,6 +170,9 @@ int set_guest_flags(const char* host_path, int fd, uint32_t flags, bool follow) 
   struct ::stat st;
   int r = fd >= 0 ? fstat(fd, &st) : (follow ? stat(host_path, &st) : lstat(host_path, &st));
   if (r != 0) return err(errno);
+  // Linux forbids user.* xattrs (EPERM) on anything other than regular files and directories
+  // (sockets, FIFOs, symlinks, device nodes).
+  if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) return 0;
   if (flags == 0) {
     if (fd >= 0) fremovexattr(fd, kFlagsAttr);
     else if (follow) removexattr(host_path, kFlagsAttr);
@@ -180,10 +198,12 @@ uint32_t get_guest_flags(const char* host_path, int fd, bool follow) {
 // Without a recorded owner: the mobile user's home is mobile's (501), the rest root's.
 uint32_t default_owner(const char* host_path, int fd) {
   char buf[4096];
-  if (!host_path) {
+  // A descriptor, or a file named through one (/proc/self/fd/N): where it is says whose.
+  const bool through_fd = host_path && strncmp(host_path, "/proc/self/fd/", 14) == 0;
+  if (!host_path || through_fd) {
     char link[64];
-    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
-    ssize_t n = readlink(link, buf, sizeof buf - 1);
+    if (!through_fd) snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(through_fd ? host_path : link, buf, sizeof buf - 1);
     if (n <= 0) return 0;
     buf[n] = 0;
     host_path = buf;
@@ -192,23 +212,43 @@ uint32_t default_owner(const char* host_path, int fd) {
   return m && (m[19] == 0 || m[19] == '/') ? 501 : 0;
 }
 
-void set_owner(const char* host_path, int fd, uint32_t uid, uint32_t gid, bool follow, bool is_new) {
+int set_owner(const char* host_path, int fd, uint32_t uid, uint32_t gid, bool follow, bool is_new) {
   uint32_t v[2] = {uid, gid};
   uint32_t def = default_owner(host_path, fd);
+  int r;
   if (uid == def && gid == def) {
-    if (is_new) return;
-    if (fd >= 0) fremovexattr(fd, kOwnerAttr);
-    else if (follow) removexattr(host_path, kOwnerAttr);
-    else lremovexattr(host_path, kOwnerAttr);
-    return;
+    if (is_new) return 0;
+    r = fd >= 0 ? fremovexattr(fd, kOwnerAttr)
+                : (follow ? removexattr(host_path, kOwnerAttr) : lremovexattr(host_path, kOwnerAttr));
+    if (r != 0 && errno == ENODATA) return 0;  // none was recorded: it is the default already
+  } else {
+    r = fd >= 0 ? fsetxattr(fd, kOwnerAttr, v, 8, 0)
+                : (follow ? setxattr(host_path, kOwnerAttr, v, 8, 0) : lsetxattr(host_path, kOwnerAttr, v, 8, 0));
   }
-  if (fd >= 0) fsetxattr(fd, kOwnerAttr, v, 8, 0);
-  else if (follow) setxattr(host_path, kOwnerAttr, v, 8, 0);
-  else lsetxattr(host_path, kOwnerAttr, v, 8, 0);
+  // Linux forbids user.* xattrs (EPERM) on anything other than regular files and directories
+  // (sockets, FIFOs, symlinks, device nodes). Callers already check guest credentials;
+  // propagating EPERM from setxattr breaks callers that forward set_owner()
+  // errors (such as setattrlist() with ATTR_CMN_OWNERID/ATTR_CMN_GRPID).
+  if (r != 0 && errno == EPERM) {
+    struct ::stat st;
+    int sr = fd >= 0 ? fstat(fd, &st) : (follow ? stat(host_path, &st) : lstat(host_path, &st));
+    if (sr == 0 && !S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) return 0;
+    errno = EPERM;
+  }
+  // A file system without extended attributes keeps no owner, as it keeps no flags.
+  if (r != 0 && errno != ENOTSUP && errno != EOPNOTSUPP) return err(errno);
+  return 0;
 }
 
 void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool follow,
                       bool need_owner, bool need_mode) {
+  // WebKit counts a body once while its Blobs entry has at least one record link.
+  if (host_path && st.st_nlink && S_ISREG(st.st_mode) && strstr(host_path, "/Blobs/.idroid/")) {
+    uint32_t links;
+    ssize_t n = fd >= 0 ? fgetxattr(fd, kBlobLinks, &links, sizeof links)
+                        : lgetxattr(host_path, kBlobLinks, &links, sizeof links);
+    if (n == sizeof links) st.st_nlink = links;
+  }
   if (!need_owner && !need_mode) return;
   if (host_path && is_immutable_system_path(host_path)) {
     if (need_owner) st.st_uid = st.st_gid = 0;

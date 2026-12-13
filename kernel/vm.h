@@ -40,6 +40,9 @@ void reserve_all();
 // Drops every guest mapping and starts over (exec).
 void reset();
 
+// Shared by the loader and the write tracker. Before adjacent ranges merge,
+// J510 needs space for the cache segments and per-image instruction stubs.
+constexpr int kMaxRoRanges = 512;
 struct Range { uint64_t lo, hi; };  // page-aligned [lo, hi)
 // Drops every guest mapping except the sorted, non-overlapping `kept` ranges (inherited
 // read-only shared cache segments) and starts over.

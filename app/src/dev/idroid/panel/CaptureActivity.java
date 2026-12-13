@@ -68,7 +68,14 @@ public final class CaptureActivity extends Activity implements TextureView.Surfa
             else { facing = facing == CameraCharacteristics.LENS_FACING_BACK ? CameraCharacteristics.LENS_FACING_FRONT : CameraCharacteristics.LENS_FACING_BACK; close(); open(); }
         });
         shutter = new Button(this); shutter.setOnClickListener(v -> {
-            if (reviewing) { confirmed = true; setResult(RESULT_OK); finish(); } else capture();
+            if (!reviewing) { capture(); return; }
+            if (!TabletCamera.confirm(this, id)) {
+                status.setText("无法确认照片，可重试");
+                return;
+            }
+            confirmed = true;
+            setResult(RESULT_OK);
+            finish();
         });
         buttons.addView(cancel); buttons.addView(flip); buttons.addView(shutter);
         controls.addView(buttons);

@@ -57,7 +57,14 @@
 - (void)rotateScene {
     UIWindowScene *s=self.view.window.windowScene;
     BOOL wide = self.view.bounds.size.width > self.view.bounds.size.height;
-    [s requestGeometryUpdateWithPreferences:[[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:wide ? UIInterfaceOrientationMaskPortrait : UIInterfaceOrientationMaskLandscape] errorHandler:^(NSError *e){ NSLog(@"Orientation request: %@",e.localizedDescription); }];
+    [s requestGeometryUpdateWithPreferences:[[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:wide ? UIInterfaceOrientationMaskPortrait : UIInterfaceOrientationMaskLandscape] errorHandler:^(NSError *e) {
+        NSLog(@"Orientation request: %@", e.localizedDescription);
+        UIAlertController *error = [UIAlertController alertControllerWithTitle:@"无法切换方向"
+            message:[NSString stringWithFormat:@"%@\n请直接旋转安卓平板，检查窗口尺寸和四角标记。", e.localizedDescription]
+            preferredStyle:UIAlertControllerStyleAlert];
+        [error addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:error animated:YES completion:nil];
+    }];
 }
 - (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; [self refresh]; }
 - (void)refresh {
@@ -65,10 +72,10 @@
     if (!scene) return;
     CGSize window=self.view.bounds.size, pixels=scene.screen.nativeBounds.size;
     NSInteger battery=lround(UIDevice.currentDevice.batteryLevel*100);
-    NSString *s=[NSString stringWithFormat:@"PadCheck 7\n%.0f × %.0f pt\n%.0f × %.0f px @%.1fx\nBattery %@\nDNS %@\nHTTPS %@",window.width,window.height,pixels.width,pixels.height,scene.screen.scale,battery<0?@"unknown":[NSString stringWithFormat:@"%ld%%",(long)battery],_dns ?: @"…",_http ?: @"…"];
+    NSString *s=[NSString stringWithFormat:@"PadCheck 8\n%.0f × %.0f pt\n%.0f × %.0f px @%.1fx\nBattery %@\nDNS %@\nHTTPS %@",window.width,window.height,pixels.width,pixels.height,scene.screen.scale,battery<0?@"unknown":[NSString stringWithFormat:@"%ld%%",(long)battery],_dns ?: @"…",_http ?: @"…"];
     if ([_summary.text isEqualToString:s]) return;
     _summary.text=s;
-    [s writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/PadCheck7.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    [s writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/PadCheck8.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 @end
 @interface PadScene : UIResponder <UIWindowSceneDelegate>

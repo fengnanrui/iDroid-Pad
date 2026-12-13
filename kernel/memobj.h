@@ -20,6 +20,14 @@ void init();
 // send right name in *name.
 int make_entry(uint64_t* size, uint64_t offset, uint32_t permission, uint32_t parent, uint32_t* name);
 
+// Whose ledger an entry's pages may be given to (mach_memory_entry_ownership): an object of
+// its own made with MAP_MEM_NAMED_CREATE and MAP_MEM_LEDGER_TAGGED or MAP_MEM_PURGABLE, not
+// a copy or the pages of a region of no such object. An entry of part of such an object (a
+// sub-entry, a region over part of its mapping) is the object's own entry here, so it can
+// give them as XNU's cannot (tests/abi/deviations.txt).
+enum class Ledger : uint8_t { kNone, kTagged, kPurgeable };
+Ledger ledger_of(uint64_t index);
+
 // A port naming entry `index` is gone (its last send right was released).
 void port_gone(uint64_t index);
 
@@ -35,6 +43,13 @@ int remap(uint64_t* addr, uint64_t size, uint64_t mask, uint32_t flags, uint64_t
 // mach_vm_copy within this task: large aligned, non-overlapping copies use CoW for one
 // private destination mapping and stage the source before copying across writable mappings.
 int vm_copy(uint64_t src, uint64_t size, uint64_t dst);
+
+// madvise(MADV_ZERO) within this task: the whole guest pages [addr, addr + size) read as zeroes
+// after. Whatever the memory is, ikernel does not fault on it. It ends at a page that XNU does
+// not zero, with the reason (a kern_return_t): one that cannot be written (1 if nothing is
+// mapped there, else 2), one of a file (2 if shared, 8 if private), or of a copy not written to
+// yet (8). The pages before it are zeroed, it and those after it are left as they were.
+int zero(uint64_t addr, uint64_t size);
 
 // Async-signal-safe SIGSEGV (SEGV_ACCERR) handler hook: if `addr` lies in a write-protected
 // CoW snapshot range whose logical protection includes PROT_WRITE, restores writable

@@ -22,6 +22,7 @@ final class TabletCamera {
     private final SharedPreferences state;
     private FileObserver observer;
     private boolean active;
+    private String launched;
 
     TabletCamera(Activity activity) {
         this.activity = activity;
@@ -52,13 +53,19 @@ final class TabletCamera {
     static boolean validId(String id) { return id != null && ID.matcher(id).matches(); }
     static File cache(Context context, String id) { return new File(context.getCacheDir(), "camera-" + id + ".jpg"); }
 
+    static boolean confirm(Context context, String id) {
+        SharedPreferences pending = context.getSharedPreferences("pad-camera", Context.MODE_PRIVATE);
+        return id.equals(pending.getString("id", "")) && pending.edit().putBoolean("confirmed", true).commit();
+    }
+
     private void consume(String name) {
         String id = name.substring(5);
         if (!active || !validId(id) || state.contains("id")) return;
         File request = new File(exchange, name);
         if (!request.exists()) return;
         try {
-            state.edit().putString("id", id).commit();
+            if (!state.edit().putString("id", id).commit()) throw new IllegalStateException("cannot save camera request");
+            launched = id;
             activity.startActivityForResult(new Intent(activity, CaptureActivity.class).putExtra("capture", id), REQUEST);
         } catch (RuntimeException error) {
             Log.w("iDroid", "cannot open tablet camera", error);
@@ -71,17 +78,28 @@ final class TabletCamera {
     void result(int result) {
         String id = state.getString("id", "");
         if (!validId(id)) return;
-        if (result != Activity.RESULT_OK) {
-            cancel(id);
-            discard(id);
-            return;
+        if (!state.getBoolean("confirmed", false)) {
+            if (result != Activity.RESULT_OK) {
+                cancel(id);
+                discard(id);
+                return;
+            }
+            if (!confirm(activity, id)) return;
         }
-        state.edit().putBoolean("confirmed", true).commit();
         transfer(id);
     }
 
     void recover() {
-        if (state.getBoolean("confirmed", false)) transfer(state.getString("id", ""));
+        String id = state.getString("id", "");
+        if (!validId(id)) return;
+        if (state.getBoolean("confirmed", false)) {
+            transfer(id);
+        } else if (!id.equals(launched)) {
+            // The panel has resumed without a camera result. This request belonged to an
+            // older panel instance, for example before an APK update closed its task.
+            cancel(id);
+            discard(id);
+        }
     }
 
     private boolean copying;
@@ -113,5 +131,6 @@ final class TabletCamera {
         new File(exchange, "take-" + id).delete();
         cache(activity, id).delete();
         state.edit().clear().commit();
+        launched = null;
     }
 }

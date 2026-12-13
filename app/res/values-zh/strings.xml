@@ -39,8 +39,11 @@
     <string name="gpu_body">iPadOS 尽量用这台设备的 GPU 绘制。没有 GPU 时 iPadOS 用处理器绘制：能用，但很慢。</string>
     <string name="gpu_checking">正在检测 GPU…</string>
     <string name="gpu_ok">GPU 可以为 iPadOS 绘制。</string>
+    <string name="gpu_apps">GPU 可以绘制手表的表盘和应用；屏幕由处理器合成。</string>
     <string name="gpu_no_host">这个版本的 App 不带 GPU 支持：iPadOS 将用处理器绘制。</string>
     <string name="gpu_refused">GPU 无法为 iPadOS 绘制：iPadOS 将用处理器绘制（较慢）。</string>
+    <string name="gpu_detail_missing">没有记录 GPU 检测的详情。</string>
+    <string name="gpu_copy">复制</string>
 
     <string name="background_title">后台运行</string>
     <string name="background_body">iPadOS 由几百个进程组成。Android 会结束一个 App 超过 32 个的子进程（“幽灵进程”限制），除非解除这个限制，否则 iPadOS 会被结束。</string>
@@ -67,7 +70,7 @@
     <string name="vendor_hint">部分手机（小米、华为、OPPO、vivo 等）还需要在系统的应用设置中允许 平板视窗 自启动和后台运行。</string>
 
     <string name="firmware_title">iPadOS 固件</string>
-    <string name="firmware_body">适用于 %3$s 的 iPadOS %1$s（%2$s），来自 Apple 的服务器：只下载 平板视窗 用到的部分，共 %4$s。</string>
+    <string name="firmware_body">适用于 %3$s 的 %5$s %1$s（%2$s），来自 Apple 的服务器：只下载 平板视窗 用到的部分，共 %4$s。</string>
     <string name="firmware_installed">固件已安装。</string>
     <string name="firmware_metered">当前是计费网络（移动数据？），下载量为 %1$s。</string>
     <string name="firmware_download">下载</string>
@@ -79,6 +82,9 @@
     <string name="firmware_waiting">连接中断，%1$d 秒后重试…</string>
     <string name="firmware_verifying">正在校验下载的文件…</string>
     <string name="firmware_paused">已暂停</string>
+    <string name="firmware_cancel">取消下载</string>
+    <string name="firmware_cancel_detail">已下载的 %1$s 将被删除，下次需要从头开始下载。</string>
+    <string name="firmware_cancel_confirm">删除</string>
     <string name="firmware_error">下载失败：%1$s</string>
     <string name="firmware_no_space">可用存储不足</string>
     <string name="firmware_downloaded">固件已下载并校验。</string>
@@ -90,6 +96,7 @@
     <string name="install_registry">正在生成硬件描述</string>
     <string name="install_data">正在建立数据卷</string>
     <string name="install_start">开始准备</string>
+    <string name="install_corrupt_member">固件文件 %1$s 未通过完整性校验。已保留原文件。请改用完整的固件备份或本地 IPSW。</string>
     <string name="install_failed">准备失败：%1$s</string>
     <string name="install_keep_open">正在估算剩余时间…</string>
     <string name="time_left">剩余约 %1$s</string>
@@ -113,13 +120,18 @@
     <string name="ipa_not_zip">%1$s 不是 IPA 文件（不是 ZIP 压缩包）。</string>
     <string name="ipa_no_payload">%1$s 里没有 App（缺少 Payload 文件夹）。</string>
     <string name="ipa_no_ios">请先在 平板视窗 中完成 iPadOS 的设置。</string>
+    <string name="ipa_storage_full">解压 IPA 时存储空间已满。请释放空间后重试。</string>
     <string name="ipa_no_space">存储空间不足：需要 %1$s，可用 %2$s。</string>
+    <string name="ipa_tablet_only">请先在设置中切换到 Mini 8，再安装 IPA。</string>
     <string name="ipa_read_failed">无法读取 %1$s。</string>
     <string name="pick_ipa">安装 IPA</string>
 
     <string name="local_open">打开本地 IPSW</string>
-    <string name="local_install">正在从本地 IPSW 准备系统</string>
+    <string name="local_install">正在从本地固件准备系统</string>
     <string name="local_cancel">取消准备</string>
+    <string name="restore_open">从固件备份恢复</string>
+    <string name="restore_hint">选择 Download 中包含 SHA256SUMS 的 Mini 8 固件备份文件夹。恢复使用本地文件。</string>
+    <string name="restore_copying">正在复制并校验固件备份</string>
     <string name="local_hint">请选择设备本地的原始 iPad mini (A20 Pro) (Wi-Fi) IPSW。首次安装可能仍需联网获取少量 Apple 密钥数据。</string>
 
 
@@ -127,6 +139,17 @@
     <string name="settings_title">设置</string>
     <string name="settings_version">版本 %1$s</string>
     <string name="settings_update">检查更新</string>
+    <string name="settings_device">设备</string>
+    <string name="settings_device_current">当前运行</string>
+    <string name="settings_device_switch">切换到 %1$s？</string>
+    <string name="settings_device_switch_detail">%1$s 会关机，里面的数据保留。还没有固件的设备会先下载自己的固件。</string>
+    <string name="settings_pip">画中画</string>
+    <string name="settings_pip_on">开：返回安卓桌面时，在小窗中显示 iPad</string>
+    <string name="settings_pip_off">关：返回安卓桌面时，将 iPad 放到后台</string>
+    <string name="settings_watch_charger">手表放在充电器上</string>
+    <string name="settings_watch_charger_on">开：随手机充电，闲置时进入床头钟模式</string>
+    <string name="settings_watch_charger_off">关：戴在手上，使用电池</string>
+    <string name="settings_device_busy">正在下载或安装固件，请先暂停或等它完成。</string>
     <string name="settings_feedback">反馈问题</string>
     <string name="settings_feedback_detail">在 GitHub 上提交：问题报告、提问或建议</string>
     <string name="settings_logs">分享日志</string>
@@ -161,4 +184,12 @@
 
     <string name="firmware_exclave_body">补齐 iPadOS 显示资源（%1$s）。已安装的系统和数据会保留。</string>
     <string name="install_exclave">正在准备显示资源</string>
+    <string name="crashes_title">应用与扩展崩溃</string>
+    <string name="crashes_detail">仅在本机查看进程名、信号和次数</string>
+    <string name="crashes_reading">正在读取近期记录…</string>
+    <string name="crashes_scope">从客体日志末尾 %2$d KiB 中提取最近的 %1$d 组记录，最新的排在前面。仅统计能识别且与应用包或扩展包同名的进程，按进程名、类型和信号合并计数。应用或扩展崩溃时，系统仍可能正常运行。</string>
+    <string name="crashes_empty">没有找到符合条件的崩溃记录。</string>
+    <string name="crashes_failed">暂时无法读取日志，请稍后重试。</string>
+    <string name="crashes_app">应用 · %1$s\n%2$s × %3$d</string>
+    <string name="crashes_extension">扩展 · %1$s\n%2$s × %3$d</string>
 </resources>

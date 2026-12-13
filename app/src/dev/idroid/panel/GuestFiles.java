@@ -21,9 +21,8 @@ import java.util.zip.ZipFile;
  * This project's own files for iOS's side that the package carries as assets and puts into
  * the root at every boot, so that they are always of the package's build: the speaker's
  * driver (guest/audio, scripts/build-audio.sh), which scripts/install-audio.sh puts there
- * from a computer, and the app installer's daemon (guest/installer, scripts/build-installer.sh;
- * scripts/install-installer.sh), with its launchd job; and the managed preference for an
- * 8-bit framebuffer, in a Data volume made without it.
+ * from a computer, the installer and DNS daemons, and the optional camera provider.
+ * The app also installs the managed preference for an 8-bit framebuffer.
  */
 final class GuestFiles {
     private static final String TAG = "iDroid";
@@ -55,6 +54,13 @@ final class GuestFiles {
     }
 
     static void install(Context c, File root) {
+        if (Device.current(c) != Device.TABLET) {  // the daemons and the driver are built for iOS
+            // fwprep's part of an update all the same: its daemon lists and the cache's code
+            // patches for a root an older build prepared (iDroid's own jobs it leaves out there).
+            daemonJobs(c, root);
+            registry(c, root);
+            return;
+        }
         copy(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
         copy(c, "assets/daemons/", new File(root, "usr/libexec"));
         daemonJobs(c, root);
@@ -63,6 +69,7 @@ final class GuestFiles {
         registry(c, root);
         prepareExtendedReturns(c, root);
         repairWallpaper(c, root);
+        camera(c, root);
     }
 
     /** Keeps a prepared Mini root from selecting a default without an image. */
@@ -109,6 +116,38 @@ final class GuestFiles {
         }
     }
 
+    private static void camera(Context c, File root) {
+        File staging = new File(c.getFilesDir(), "camera-provider");
+        if (copy(c, "assets/camera/", staging) == 0) return;
+        try {
+            org.json.JSONObject lenses = CameraLink.capabilities(c);
+            File inventory = new File(c.getFilesDir(), "camera-capabilities.json");
+            android.util.AtomicFile file = new android.util.AtomicFile(inventory);
+            FileOutputStream out = file.startWrite();
+            try {
+                out.write(lenses.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                file.finishWrite(out);
+            } catch (IOException e) {
+                file.failWrite(out);
+                throw e;
+            }
+            if (lenses.length() == 0) return;
+            File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
+            Process p = new ProcessBuilder(fwprep.getPath(), "camera", root.getPath(),
+                    new File(staging, "ISP.mediacapture").getPath(), inventory.getPath())
+                    .redirectErrorStream(true)
+                    .redirectOutput(new File(c.getFilesDir(), "fwprep-camera.log")).start();
+            if (!p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                Log.w(TAG, "Camera preparation timed out");
+            } else if (p.exitValue() != 0) Log.w(TAG, "Camera preparation failed (files/fwprep-camera.log)");
+        } catch (IOException | android.hardware.camera2.CameraAccessException | org.json.JSONException | SecurityException e) {
+            Log.w(TAG, "Cannot prepare camera", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /**
      * iOS's time zone, Android's: /var/db/timezone/localtime names the zone, as the firmware's
      * own Settings writes it (a link into /var/db/timezone/zoneinfo, which tzinit points at the
@@ -150,7 +189,7 @@ final class GuestFiles {
     private static void registry(Context c, File root) {
         File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
         if (!fwprep.exists()) return;
-        File tree = new File(FirmwareDownload.dir(c), "DeviceTree.j510ap.im4p");
+        File tree = new File(FirmwareDownload.dir(c), Device.current(c).deviceTree());
         java.util.List<String> cmd = new java.util.ArrayList<>(
                 Arrays.asList(fwprep.getPath(), "registry", "-root", root.getPath()));
         if (tree.exists()) cmd.add(tree.getPath());
@@ -178,11 +217,19 @@ final class GuestFiles {
             return;
         }
         if (!version.matches("[0-9a-f]{64}")) return;
-        File marker = new File(root, "private/var/mobile/Media/.idroid-pad-camera-" + version);
+        File marker = new File(root, "private/var/mobile/Media/.idroid-pad-camera-v2-" + version);
         if (marker.exists()) return;
         File part = new File(inbox, "pad-camera.part"), ready = new File(inbox, "pad-camera");
-        if (!ready.exists() && copy(c, "assets/camera/", part) == 0) return;
-        if (ready.exists() || part.renameTo(ready)) {
+        String executable = "Payload/PadCamera.app/PadCamera";
+        if (ready.exists() && !new File(ready, executable).isFile()) {
+            File incomplete = new File(inbox, "pad-camera.incomplete-" + System.currentTimeMillis());
+            if (!ready.renameTo(incomplete)) return;
+        }
+        if (!ready.exists()) {
+            if (copy(c, "assets/pad-camera/", part) == 0 || !new File(part, executable).isFile()
+                    || !part.renameTo(ready)) return;
+        }
+        if (new File(ready, executable).isFile()) {
             try { marker.createNewFile(); }
             catch (IOException e) { Log.w(TAG, "cannot mark camera staging", e); }
         }

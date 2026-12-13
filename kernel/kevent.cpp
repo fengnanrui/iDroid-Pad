@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cerrno>
 #include <new>
 #include <climits>
 #include <cstring>
@@ -75,6 +76,8 @@ struct Knote {
   uint64_t deadline; // timers (mach absolute)
   uint64_t interval; // timers, in absolute ticks (0: one-shot)
   bool in_epoll;
+  int edge_fd = -1;
+  uint64_t edge_token;
   bool sock_connected;  // EVFILT_SOCK: connect completed, now watching for disconnect
   bool wl_woken;     // workloop sync waiter: SYNC_WAKE arrived
   uint32_t p_execs, p_forks;  // EVFILT_PROC: the target's counters when last seen
@@ -235,18 +238,17 @@ int g_epoll = -1;
 pthread_t g_epoll_thread;
 constexpr int kSockBits = 1024;
 uint64_t g_sock_connecting[kSockBits / 64];
+// A sparse set of unconnected streams. A dup shares the socket's serial even
+// after the original descriptor is closed, including above kSockBits.
+struct WaitingSocket { int fd; uint64_t serial; };
+WaitingSocket g_waiting[kMaxKnotes];
+int g_nwaiting;
+uint64_t g_next_socket;
 std::atomic<uint32_t> g_timer_seq{0};
 pthread_t g_timer_thread;
 bool g_threads_started = false;
 
-uint64_t now_abs() {
-  uint64_t t;
-  asm volatile("isb; mrs %0, cntvct_el0" : "=r"(t));
-  uint64_t off;
-  memcpy(&off, reinterpret_cast<void*>(vm::kCommpage + 0x88), 8);
-  return t + off;
-}
-uint64_t ns_to_abs(uint64_t ns) { return ns * commpage::g_timebase_denom / commpage::g_timebase_numer; }
+uint64_t ns_to_abs(uint64_t ns) { return ns * commpage::kTimebaseDenom / commpage::kTimebaseNumer; }
 
 void signal_kq(int kq);
 
@@ -300,6 +302,20 @@ void set_sock_connecting(int fd, bool v) {
   else g_sock_connecting[fd >> 6] &= ~bit;
 }
 
+uint64_t waiting_socket(int fd) {
+  for (int i = 0; i < g_nwaiting; ++i)
+    if (g_waiting[i].fd == fd) return g_waiting[i].serial;
+  return 0;
+}
+
+void forget_socket(int fd) {
+  for (int i = 0; i < g_nwaiting; ++i) {
+    if (g_waiting[i].fd != fd) continue;
+    g_waiting[i] = g_waiting[--g_nwaiting];
+    return;
+  }
+}
+
 bool is_sock_connecting(int fd) {
   if (fd < 0) return false;
   if (fd < kSockBits) return (g_sock_connecting[fd >> 6] & (1ull << (fd & 63))) != 0;
@@ -337,6 +353,50 @@ void update_epoll(int fd) {
   if (epoll_ctl(g_epoll, EPOLL_CTL_MOD, fd, &ev) != 0) epoll_ctl(g_epoll, EPOLL_CTL_ADD, fd, &ev);
 }
 
+// EPOLL_CTL_MOD polls again, so sharing the one-shot registration with
+// EV_CLEAR would replay writable events every time the read side is armed.
+bool persistent_edge(uint16_t flags) {
+  return (flags & (EV_CLEAR | EV_ONESHOT | EV_DISPATCH)) == EV_CLEAR;
+}
+
+constexpr int kEdgeFdMin = 900;
+uint64_t edge_generation;
+int register_edge(int i, int fd) {
+  Knote& k = g_knotes[i];
+  // Reserve the private duplicate at EV_ADD, so any allocation error reaches
+  // the caller. Defer EPOLL_CTL_ADD itself until connect or listen.
+  if (waiting_socket(static_cast<int>(k.kev.ident))) {
+    k.edge_fd = fd;
+    k.edge_token = 0;
+    return 0;
+  }
+  epoll_event ev{};
+  ev.events = epoll_events(k) | EPOLLET;
+  ev.data.u64 = (1ull << 63) | (++edge_generation << 16) | i;
+  if (epoll_ctl(g_epoll, EPOLL_CTL_ADD, fd, &ev) < 0) return d::err(errno);
+  k.edge_fd = fd;
+  k.edge_token = ev.data.u64;
+  return 0;
+}
+
+int watch_edge(int i) {
+  int fd = fcntl(static_cast<int>(g_knotes[i].kev.ident), F_DUPFD_CLOEXEC, kEdgeFdMin);
+  if (fd < 0) return d::err(errno);
+  int err = register_edge(i, fd);
+  if (err) close(fd);
+  return err;
+}
+
+void unwatch_edge(Knote& k) {
+  epoll_ctl(g_epoll, EPOLL_CTL_DEL, k.edge_fd, nullptr);
+  close(k.edge_fd);
+  k.edge_fd = -1;
+  k.edge_token = 0;
+}
+
+// Ordinary registration data is a nonnegative fd. Edge registrations set bit 63.
+constexpr uint64_t kNetworkEvent = 1ull << 62;
+
 void* epoll_main(void*) {
   epoll_event evs[64];
   while (true) {
@@ -344,8 +404,23 @@ void* epoll_main(void*) {
     if (n < 0) continue;
     KevHold h;
     for (int i = 0; i < n; ++i) {
+      if (evs[i].data.u64 == kNetworkEvent) {
+        // The registration path takes the network lock before the kevent lock.
+        temp_unlock();
+        trap::necp_route_event();
+        g_lock.lock();
+        continue;
+      }
       int fd = evs[i].data.fd;
       uint32_t events = evs[i].events;
+      if (evs[i].data.u64 >> 63) {
+        int j = fd & 0xffff;
+        Knote& k = g_knotes[j];
+        if (k.edge_token != evs[i].data.u64) continue;
+        if (events & (EPOLLHUP | EPOLLRDHUP)) k.kev.flags |= EV_EOF;
+        activate(j);
+        continue;
+      }
       for (int j = 0; j < g_knote_end; ++j) {
         auto& k = g_knotes[j];
         if (!k.used || k.dying || !k.in_epoll || k.kev.ident != uint64_t(fd)) continue;
@@ -461,12 +536,13 @@ void wl_watchdog() {
 
 void* timer_main(void*) {
   uint64_t watchdog_at = 0;
+  uint64_t network_at = 0;
   while (true) {
     uint32_t seq = g_timer_seq.load();
     uint64_t next = UINT64_MAX;
     {
       KevHold h;
-      uint64_t now = now_abs();
+      uint64_t now = commpage::absolute_time();
       for (int i = 0; i < g_knote_end; ++i) {
         Knote& k = g_knotes[i];
         if (!k.used || k.kev.filter != EVFILT_TIMER || !k.deadline) continue;
@@ -486,17 +562,21 @@ void* timer_main(void*) {
     }
     // The watchdog runs once a second (this loop also turns whenever a timer is set).
     {
-      uint64_t now = now_abs(), sec = ns_to_abs(1000000000ull);
+      uint64_t now = commpage::absolute_time(), sec = ns_to_abs(1000000000ull);
+      if (now >= network_at) {
+        trap::necp_route_tick();
+        network_at = now + 3 * sec;
+      }
       if (now >= watchdog_at) {
         wl_watchdog();
-        watchdog_at = now_abs() + sec;
+        watchdog_at = commpage::absolute_time() + sec;
       }
       if (next == UINT64_MAX || next > watchdog_at) next = watchdog_at;
     }
     struct timespec ts, *tp = nullptr;
     if (next != UINT64_MAX) {
-      uint64_t now = now_abs();
-      uint64_t ns = next > now ? (next - now) * commpage::g_timebase_numer / commpage::g_timebase_denom : 0;
+      uint64_t now = commpage::absolute_time();
+      uint64_t ns = next > now ? (next - now) * commpage::kTimebaseNumer / commpage::kTimebaseDenom : 0;
       ts = {static_cast<time_t>(ns / 1000000000), static_cast<long>(ns % 1000000000)};
       tp = &ts;
     }
@@ -565,7 +645,14 @@ void kick_timers() {
 
 void epoll_arm(int i) {
   Knote& k = g_knotes[i];
-  if (k.in_epoll || !epoll_events(k)) return;
+  if (k.edge_fd >= 0 || k.in_epoll || !epoll_events(k)) return;
+  // Linux polls a stream socket that was never connected as hung up (and writable). XNU's
+  // read and write filters report nothing there (bsd/kern/uipc_socket.c, filt_soread_common and
+  // filt_sowrite_common): Network.framework adds its filters before it connects, and an EV_EOF
+  // then fails the connection at once (ENETDOWN, "The Internet connection appears to be
+  // offline"). Armed once the socket connects or listens (socket_ready).
+  if ((k.kev.filter == EVFILT_READ || k.kev.filter == EVFILT_WRITE) && waiting_socket(static_cast<int>(k.kev.ident)))
+    return;
   k.in_epoll = true;
   update_epoll(static_cast<int>(k.kev.ident));
 }
@@ -587,11 +674,11 @@ void timer_set(Knote& k) {
       clock_gettime(CLOCK_REALTIME, &ts);
       uint64_t now_ns = static_cast<uint64_t>(ts.tv_sec) * 1000000000 + ts.tv_nsec;
       uint64_t target = (f & 0x4) ? v : (f & 0x2) ? v * 1000ull : (f & 0x1) ? v * 1000000000ull : v * 1000000ull;
-      k.deadline = now_abs() + (target > now_ns ? ns_to_abs(target - now_ns) : 0);
+      k.deadline = commpage::absolute_time() + (target > now_ns ? ns_to_abs(target - now_ns) : 0);
     }
     k.interval = 0;
   } else {
-    k.deadline = now_abs() + ticks;
+    k.deadline = commpage::absolute_time() + ticks;
     k.interval = (k.kev.flags & EV_ONESHOT) ? 0 : ticks;
   }
   k.fired = 0;
@@ -611,6 +698,7 @@ int find(int kq, uint64_t ident, int16_t filter, uint64_t udata, bool udata_spec
 
 void drop(int i) {
   Knote& k = g_knotes[i];
+  if (k.edge_fd >= 0) unwatch_edge(k);
   // Out of service before g_lock is dropped below: no collector may produce it then.
   k.enabled = false;
   k.active = false;
@@ -695,6 +783,11 @@ int apply(int kq, const Kev& c) {
       case EVFILT_READ:
       case EVFILT_WRITE:
         if (fcntl(static_cast<int>(c.ident), F_GETFD) < 0) { detach_knote(i); return d::EBADF_; }
+        if (persistent_edge(c.flags)) {
+          int err = watch_edge(i);
+          if (err) detach_knote(i);
+          return err;
+        }
         epoll_arm(i);
         break;
       case EVFILT_SOCK:
@@ -731,6 +824,17 @@ int apply(int kq, const Kev& c) {
   // Modify an existing knote.
   Knote& k = g_knotes[i];
   if (c.flags & EV_ADD) {
+    if ((c.filter == EVFILT_READ || c.filter == EVFILT_WRITE) &&
+        persistent_edge(c.flags) != persistent_edge(k.kev.flags)) {
+      if (persistent_edge(c.flags)) {
+        if (int err = watch_edge(i)) return err;
+        k.in_epoll = false;
+        update_epoll(static_cast<int>(c.ident));
+      } else {
+        unwatch_edge(k);
+        epoll_arm(i);
+      }
+    }
     k.kev.udata = c.udata;
     k.kev.flags = static_cast<uint16_t>((k.kev.flags & EV_EOF) | c.flags);
     if (c.filter == EVFILT_SOCK) k.kev.fflags = c.fflags;
@@ -812,7 +916,7 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
         avail = !getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &len) && listening ? 1 : 0;
       }
       out->data = avail;
-      k.active = false;  // re-armed below; level-triggered through EPOLLONESHOT
+      k.active = false;
       break;
     }
     case EVFILT_MACHPORT: {
@@ -957,6 +1061,7 @@ int collect(int kq, Kev* out, int max, uint64_t* data_top, uint64_t data_bottom,
 }
 
 int kq_from_fd(int fd) {
+  if (fd < 0) return -1;
   for (int i = 0; i < g_kq_end; ++i)
     if (g_kqs[i].used && g_kqs[i].fd == fd) return i;
   return -1;
@@ -1029,7 +1134,7 @@ int reclaim_workloops() {
   int freed = 0;
   for (int i = 0; i < g_kq_end; ++i) {
     Kq& q = g_kqs[i];
-    if (!q.used || q.workq || q.fd >= 0 || i == g_workq_kq) continue;  // not a workloop
+    if (!q.used || q.workq || q.fd != -1 || i == g_workq_kq) continue;  // not a workloop
     if (q.held || q.servicing || q.requested || q.owner || q.knote_head) continue;
     q.used = false;
     q.wl_id = 0;
@@ -1045,7 +1150,7 @@ int find_workloop(uint64_t id, bool create) {
     if (hit >= 0) return hit;
   } else {
     for (int i = 0; i < g_kq_end; ++i)
-      if (g_kqs[i].used && !g_kqs[i].workq && g_kqs[i].fd < 0 && g_kqs[i].wl_id == 0) return i;
+      if (g_kqs[i].used && !g_kqs[i].workq && g_kqs[i].fd == -1 && g_kqs[i].wl_id == 0) return i;
   }
   if (!create) return -1;
   for (int pass = 0; pass < 2; ++pass) {
@@ -1304,24 +1409,106 @@ int workloop_collect(uint64_t id, uint64_t changes, int nchanges, uint64_t list,
   return n;
 }
 
-namespace {
-}  // namespace
+void socket_waiting(int fd) {
+  KevHold h;
+  if (g_nwaiting < kMaxKnotes) g_waiting[g_nwaiting++] = {fd, ++g_next_socket};
+}
+
+void socket_duplicated(int from, int to) {
+  if (from == to) return;
+  KevHold h;
+  forget_socket(to);
+  uint64_t serial = waiting_socket(from);
+  if (serial && g_nwaiting < kMaxKnotes) g_waiting[g_nwaiting++] = {to, serial};
+}
+
+// Arms the read and write filters a waiting socket held back, on fd and on every waiting
+// descriptor for the same socket (dup, dup2, dup3, F_DUPFD): the state is the socket's, as
+// in XNU, so a connect or listen through any one of them wakes them all. Called with g_lock
+// held.
+static void arm_waiting(int fd) {
+  uint64_t serial = waiting_socket(fd);
+  if (!serial) return;
+  for (int j = g_nwaiting - 1; j >= 0; --j) {
+    if (g_waiting[j].serial != serial) continue;
+    int alias = g_waiting[j].fd;
+    g_waiting[j] = g_waiting[--g_nwaiting];
+    for (int i = 0; i < g_knote_end; ++i) {
+      auto& k = g_knotes[i];
+      if (!k.used || k.dying || k.kev.ident != uint64_t(alias)) continue;
+      if (k.edge_fd >= 0) {
+        if (int err = register_edge(i, k.edge_fd))
+          ILOG(kMissing, "kevent: arming edge fd %d failed: errno %d", k.edge_fd, err);
+      } else if (k.kev.filter == EVFILT_READ || k.kev.filter == EVFILT_WRITE) {
+        epoll_arm(i);
+      }
+    }
+  }
+}
+
+void socket_ready(int fd) {
+  KevHold h;
+  arm_waiting(fd);
+}
+
+void socket_gone(int fd) {
+  KevHold h;
+  forget_socket(fd);
+}
 
 void socket_connecting(int fd) {
   KevHold h;
   set_sock_connecting(fd, true);
+  arm_waiting(fd);
   for (int i = 0; i < g_knote_end; ++i) {
     auto& k = g_knotes[i];
     if (k.used && !k.dying && k.kev.ident == uint64_t(fd) && k.kev.filter == EVFILT_SOCK) epoll_arm(i);
   }
 }
 
-void fd_closed(int fd) {
+void fd_replaced(int fd) {
   if (fd < 0) return;
   KevHold h;
-  set_sock_connecting(fd, false);
+  forget_socket(fd);
+  update_epoll(fd);  // the old file's registration went with it: MOD fails, ADD takes the new one
+  // Loopback conversion replaces every alias, including the edge duplicate.
+  // Wait for that duplicate's own dup3 before registering the new socket.
   for (int i = 0; i < g_knote_end; ++i) {
     auto& k = g_knotes[i];
+    if (!k.used || k.edge_fd != fd) continue;
+    k.edge_token = 0;
+    if (int err = register_edge(i, fd))
+      ILOG(kMissing, "kevent: restoring edge fd %d failed: errno %d", fd, err);
+    break;
+  }
+}
+
+int fd_closed(int fd) {
+  if (fd < 0) return 0;
+  KevHold h;
+  // A guest close or dup2 can target the private duplicate. Move the watch
+  // while fd is still occupied, then leave fd itself to the caller.
+  if (fd >= kEdgeFdMin) {
+    for (int i = 0; i < g_knote_end; ++i) {
+      auto& k = g_knotes[i];
+      if (!k.used || k.edge_fd != fd) continue;
+      if (int err = watch_edge(i)) return err;
+      epoll_ctl(g_epoll, EPOLL_CTL_DEL, fd, nullptr);
+      break;
+    }
+  }
+  // A later socket may reuse this kqueue's fd. Don't signal the socket or
+  // close it in a forked child. -1 is reserved for workloops and workqueues.
+  int queue = kq_from_fd(fd);
+  if (queue >= 0) g_kqs[queue].fd = -2;
+  set_sock_connecting(fd, false);
+  forget_socket(fd);
+  for (int i = 0; i < g_knote_end; ++i) {
+    auto& k = g_knotes[i];
+    if (queue >= 0 && k.used && k.kq == queue && k.edge_fd >= 0) {
+      drop(i);
+      continue;
+    }
     if (!k.used || k.dying || k.kev.ident != uint64_t(fd)) continue;
     if (k.kev.filter != EVFILT_READ && k.kev.filter != EVFILT_WRITE && k.kev.filter != EVFILT_SOCK) continue;
     if (k.busy) {
@@ -1336,6 +1523,7 @@ void fd_closed(int fd) {
       drop(i);
     }
   }
+  return 0;
 }
 
 void reset_after_fork() {
@@ -1343,10 +1531,15 @@ void reset_after_fork() {
   g_kev_wakes = nullptr;
   g_busy_waiters = 0;
   memset(g_sock_connecting, 0, sizeof g_sock_connecting);
+  // Spawn file actions can replace inherited descriptors without fd_closed.
+  g_nwaiting = 0;
   // Only what the parent used is written: the tables are megabytes, and a page that is
   // written becomes this process's own (every guest process is a fork of its parent).
   for (int i = 0; i < g_knote_end; ++i) {
-    if (g_knotes[i].used) g_knotes[i] = {};
+    if (g_knotes[i].used) {
+      if (g_knotes[i].edge_fd >= 0) close(g_knotes[i].edge_fd);
+      g_knotes[i] = {};
+    }
     if (g_wl_waiters[i]) g_wl_waiters[i] = 0;
   }
   g_knote_end = 0;
@@ -1378,6 +1571,16 @@ void reset_after_fork() {
   if (g_epoll >= 0) close(g_epoll);
   g_epoll = -1;
   g_threads_started = false;
+}
+
+bool watch_network(int fd) {
+  KevHold h;
+  start_threads();
+  if (fd < 0) return true;  // periodic checks only
+  epoll_event ev{};
+  ev.events = EPOLLIN;
+  ev.data.u64 = kNetworkEvent;
+  return epoll_ctl(g_epoll, EPOLL_CTL_ADD, fd, &ev) == 0;
 }
 
 trap::Sys kqueue_create() {

@@ -20,7 +20,7 @@ enum : int {
   ENXIO_ = 6, ENOTDIR_ = 20, EISDIR_ = 21, EINVAL_ = 22, EMFILE_ = 24, ENOTTY_ = 25, ENOSPC_ = 28,
   ESPIPE_ = 29, EROFS_ = 30, EPIPE_ = 32, ERANGE_ = 34, EAGAIN_ = 35, EINPROGRESS_ = 36,
   EALREADY_ = 37, ENOTSOCK_ = 38, ENOPROTOOPT_ = 42, EPROTONOSUPPORT_ = 43,
-  ENOTSUP_ = 45, EAFNOSUPPORT_ = 47, ETIMEDOUT_ = 60,
+  ENOTSUP_ = 45, EAFNOSUPPORT_ = 47, EADDRNOTAVAIL_ = 49, ETIMEDOUT_ = 60,
   ECONNREFUSED_ = 61, ELOOP_ = 62, ENAMETOOLONG_ = 63, ENOTEMPTY_ = 66, ENOLCK_ = 77,
   ENOSYS_ = 78, EOVERFLOW_ = 84, ECANCELED_ = 89, ENOATTR_ = 93, EOPNOTSUPP_ = 102,
   EOWNERDEAD_ = 105,
@@ -37,7 +37,7 @@ enum : int {
   O_NOCTTY_ = 0x20000, O_DIRECTORY_ = 0x100000, O_SYMLINK_ = 0x200000, O_DSYNC_ = 0x400000,
   O_CLOEXEC_ = 0x1000000, O_CLOFORK_ = 0x8000000, O_NOFOLLOW_ANY_ = 0x20000000,
 };
-int open_flags_to_linux(int darwin_flags);
+int open_flags_to_linux(int darwin_flags, const char* host_path = nullptr);
 
 // mmap(2).
 enum : int {
@@ -76,6 +76,9 @@ static_assert(sizeof(stat64_) == 144);
 struct stat;
 namespace idroid::darwin {
 void stat_from_linux(const struct ::stat& in, stat64_* out);
+inline constexpr char kBlobLinks[] = "user.idroid.bloblinks";
+// Darwin's dev_t from Linux's: the major in the top 8 bits, the minor in the low 24.
+int32_t dev_from_linux(uint64_t dev);
 
 // The guest runs as root, the host process as an ordinary user: permission bits that
 // would lock the owner out (a 0555 directory, a 0444 file) are kept on the host with
@@ -86,7 +89,9 @@ int set_guest_mode(const char* host_path, int fd, uint32_t mode, bool follow = t
 void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool follow = true,
                       bool need_owner = true, bool need_mode = true);
 // Guest file owner (kept in an xattr; the host's is the App's). A new file is its creator's.
-void set_owner(const char* host_path, int fd, uint32_t uid, uint32_t gid, bool follow = true, bool is_new = false);
+// Returns 0 or a Darwin errno when the owner could not be recorded (a symbolic link's
+// cannot: Linux gives a link no user xattrs, and answers EPERM).
+int set_owner(const char* host_path, int fd, uint32_t uid, uint32_t gid, bool follow = true, bool is_new = false);
 // BSD file flags (chflags/fchflags, e.g. UF_DATAVAULT), persisted in user.idroid.flags.
 int set_guest_flags(const char* host_path, int fd, uint32_t flags, bool follow = true);
 uint32_t get_guest_flags(const char* host_path, int fd, bool follow = true);

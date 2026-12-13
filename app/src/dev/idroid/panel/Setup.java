@@ -34,11 +34,20 @@ final class Setup {
      * Free storage the whole installation needs, measured where the firmware goes: the
      * download, the images it holds and the files unpacked from them, at the most at once.
      */
-    static final long STORAGE_NEEDED = 50_000_000_000L;
+    static long storageNeededWhole(Context c) {
+        return Device.current(c).storageNeeded;
+    }
+
     /** From an IPSW already on the phone: the same, less the download, which is read in place. */
-    static final long STORAGE_NEEDED_LOCAL = STORAGE_NEEDED - FirmwareDownload.TOTAL;
-    /** Less memory than an 8 GB device reports (part of it is the kernel's and the GPU's). */
-    static final long MEMORY_RECOMMENDED = 7L << 30;
+    static long storageNeededLocal(Context c) {
+        return storageNeededWhole(c) - FirmwareDownload.total(c);
+    }
+    /**
+     * Less memory than an 8 GB device reports (part of it is the kernel's and the GPU's):
+     * some 8 GB phones (e.g. Galaxy S23, SM-S911B) report ~6.91 GiB usable to Android, while
+     * 6 GB phones stay below 6 GiB (matching SetupActivity's sold-size rounding).
+     */
+    static final long MEMORY_RECOMMENDED = (6L << 30) + 1;
     /** The processor's features ikernel needs (README): LSE atomics. */
     private static final String[] CPU_REQUIRED = {"atomics"};
     /** Those it can do without: rewritten in the shared cache, the rest done in software. */
@@ -70,6 +79,7 @@ final class Setup {
      * layout. SpringBoard writes IconState.plist once it reaches the Home Screen.
      */
     static boolean firstBoot(Context c) {
+        if (Device.current(c) != Device.TABLET) return false;  // no SpringBoard, and no such wait
         return !new File(Kernel.home(c), "root/private/var/mobile/Library/SpringBoard/IconState.plist").exists();
     }
 
@@ -166,12 +176,12 @@ final class Setup {
     }
 
     /**
-     * Free storage still needed to download and install the firmware: STORAGE_NEEDED less
-     * what is already in files/firmware/, floored at STORAGE_NEEDED_LOCAL for unpacking.
+     * Free storage still needed to download and install the firmware: storageNeededWhole less
+     * what is already in the firmware directory, floored at storageNeededLocal for unpacking.
      */
     static long storageNeeded(Context c) {
-        long have = Math.max(0L, Math.min(FirmwareDownload.have(c), FirmwareDownload.TOTAL));
-        return STORAGE_NEEDED - have;
+        long have = Math.max(0L, Math.min(FirmwareDownload.have(c), FirmwareDownload.total(c)));
+        return storageNeededWhole(c) - have;
     }
 
     /** For testing the guide on a device without the room: a file `setup-ignore-space` beside the root. */
@@ -179,9 +189,9 @@ final class Setup {
         return storageOk(c, storageNeeded(c));
     }
 
-    /** Room to install from an IPSW on the phone (STORAGE_NEEDED_LOCAL). */
+    /** Room to install from an IPSW on the phone (storageNeededLocal). */
     static boolean storageOkLocal(Context c) {
-        return storageOk(c, STORAGE_NEEDED_LOCAL);
+        return storageOk(c, storageNeededLocal(c));
     }
 
     private static boolean storageOk(Context c, long needed) {
@@ -219,8 +229,17 @@ final class Setup {
             // not readable by this app
         }
         if (v == null || v.isEmpty()) v = property("persist.sys.fflag.override." + flag);
-        if ("false".equalsIgnoreCase(v)) return Phantom.OFF;
+        if (!flagOn(v)) return Phantom.OFF;
         return prefs(c).getBoolean(PHANTOM_ADB, false) ? Phantom.ADB : Phantom.ON;
+    }
+
+    /**
+     * A feature flag as Android's FeatureFlagUtils reads it: set, it is on only if it says
+     * "true" (any case); unset, it is the flag's default, and the phantom monitor's is on.
+     * So "0" - which some ROMs' settings and ADB recipes write - is off, as Android takes it.
+     */
+    private static boolean flagOn(String v) {
+        return v == null || v.isEmpty() || Boolean.parseBoolean(v);
     }
 
     static void phantomLiftedWithAdb(Context c) {

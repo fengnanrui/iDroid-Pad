@@ -14,7 +14,9 @@
 #include <cstring>
 
 #include "darwin.h"
+#include "identity.h"
 #include "ipc.h"
+#include "kevent.h"
 #include "iokit.h"
 #include "log.h"
 #include "proc.h"
@@ -42,6 +44,7 @@ struct PersonaTable {
   uint8_t info[64][348];  // struct kpersona_info
 };
 PersonaTable* g_personas;
+using proc::kSystemPersona;
 
 void persona_fill(uint8_t* info, uint32_t id, int32_t type, uint32_t uid, const char* name) {
   memset(info, 0, 348);
@@ -66,6 +69,13 @@ PersonaTable* personas() {
       persona_fill(g_personas->info[1], 1001, 6 /*PERSONA_SYSTEM_PROXY*/, 0, "systemproxy");
       g_personas->n = 2;
       g_personas->next_id = 2;
+      // A watch's launchd spawns nothing into a persona, and its daemons still ask for the
+      // caller's (containermanagerd refuses a client without one): there every process is
+      // in the kernel's system persona unless it was put in another.
+      if (identity::watch()) {
+        persona_fill(g_personas->info[2], kSystemPersona, 4 /*PERSONA_SYSTEM*/, 0, "system");
+        g_personas->n = 3;
+      }
     }
   }
   return g_personas;
@@ -91,6 +101,8 @@ Sys fileport_makeport(int fd, uint64_t name_out) {
   if (!t) return Sys::fail(d::ENOMEM_);
   int keep = fcntl(fd, F_DUPFD_CLOEXEC, 2000);
   if (keep < 0) return Sys::fail(d::err(errno));
+  kevent::socket_duplicated(fd, keep);
+  necp_duplicated(fd, keep, true);
   uint32_t idx;
   {
     shm::Hold h(t->lock);
@@ -114,6 +126,10 @@ Sys fileport_makefd(uint32_t name) {
   int fd = -1;
   if (fp.host_pid == getpid()) {
     fd = fcntl(fp.fd, F_DUPFD, 0);
+    if (fd >= 0) {
+      kevent::socket_duplicated(fp.fd, fd);
+      necp_duplicated(fp.fd, fd);
+    }
   } else {
     int pfd = static_cast<int>(syscall(SYS_pidfd_open, fp.host_pid, 0));
     if (pfd >= 0) {
@@ -238,7 +254,7 @@ bool misc_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       }
     }
     case B_memorystatus_get_level:
-      if (a[0]) { int32_t lvl = 80; memcpy(gp<uint8_t>(a[0]), &lvl, 4); }
+      if (a[0]) { int32_t lvl = proc::memorystatus_level(); memcpy(gp<uint8_t>(a[0]), &lvl, 4); }
       *out = Sys::ok();
       return true;
     case B_proc_rlimit_control:

@@ -12,6 +12,9 @@ void set_panel_size(uint32_t width, uint32_t height);
 // The installed guest's platform identity is kept in its registry.
 bool platform_uuid(uint8_t uuid[16]);
 
+// Allocates the shared input queue before guest processes fork.
+void init_input();
+
 // Answers an IOKit MIG request (ids 2800..2899) sent to the main port or to an IOKit
 // object. Returns false if the routine is not one handled here.
 bool serve(mig::Kobj kind, const mig::Request& rq, mig::ReplySpec& out);
@@ -23,10 +26,17 @@ bool disk_node(const char* name, bool* raw, uint32_t* rdev);
 // iokit_user_client_trap(connect, index, p1..p6): a[0] is the connection's name.
 uint64_t user_client_trap(const uint64_t* a);
 
+// Before the first fork: the latest device motion, which the process that takes the host's
+// samples (backboardd) writes and the FastPath clients of every process (locationd) read.
+void init();
+
 // In a fork's child: the display's swaps are shown by a thread of the parent's.
 void reset_after_fork();
 
 // Allocate the built-in display state once, before the first guest fork.
 void init_panel_power();
+
+// Wait for the compositor's first valid scanout in a boot with a guest panel.
+bool wait_for_initial_scanout(int64_t timeout_ns);
 
 }  // namespace idroid::iokit

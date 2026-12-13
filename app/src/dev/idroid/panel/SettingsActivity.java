@@ -3,6 +3,7 @@
 package dev.idroid.panel;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -44,6 +45,12 @@ public final class SettingsActivity extends Activity {
     private LinearLayout body;
     private ScrollView scroll;
     private TextView updateDetail, logsDetail;
+    private AlertDialog crashes;
+
+    @Override protected void onStop() {
+        if (crashes != null) crashes.dismiss();
+        super.onStop();
+    }
     private boolean checking, collecting;
 
     @Override
@@ -139,13 +146,65 @@ public final class SettingsActivity extends Activity {
         LinearLayout g = group(null);
         updateDetail = row(g, getString(R.string.settings_update), getString(R.string.settings_version, version()), v -> checkUpdate());
         if (checking) updateDetail.setText(R.string.update_checking);
+        g = group(getString(R.string.settings_device));
+        for (Device d : Device.values()) {
+            boolean now = d == Device.current(this);
+            String detail = d.system + " " + d.version + (now ? " · " + getString(R.string.settings_device_current) : "");
+            row(g, d.name, detail, v -> { if (!now) switchTo(d); });
+        }
+        if (Device.current(this) == Device.TABLET && MainActivity.hasPip(this)) {
+            android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
+            boolean on = prefs.getBoolean(MainActivity.PIP, false);
+            row(g, getString(R.string.settings_pip), getString(on ? R.string.settings_pip_on : R.string.settings_pip_off),
+                    v -> { prefs.edit().putBoolean(MainActivity.PIP, !on).apply(); render(); });
+        }
+        if (Device.current(this) == Device.WATCH) {
+            // On a wrist by default: a watch on its charger shows Nightstand mode when left alone.
+            boolean on = BatteryLink.watchOnCharger(this);
+            row(g, getString(R.string.settings_watch_charger),
+                    getString(on ? R.string.settings_watch_charger_on : R.string.settings_watch_charger_off),
+                    v -> { BatteryLink.setWatchOnCharger(this, !on); go(Page.MAIN); });
+        }
         g = group(null);
         row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
         logsDetail = row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail), v -> shareLogs());
         if (collecting) logsDetail.setText(R.string.logs_collecting);
+        if (Device.current(this) == Device.TABLET) {
+            row(g, getString(R.string.ipa_history), getString(R.string.ipa_history_detail), v -> InstallHistory.show(this));
+            row(g, getString(R.string.crashes_title), getString(R.string.crashes_detail), v -> showCrashes());
+        }
         g = group(null);
         row(g, getString(R.string.settings_about), null, v -> go(Page.ABOUT));
         row(g, getString(R.string.settings_licenses), null, v -> go(Page.LICENSES));
+    }
+
+    /**
+     * Makes the app the other device: the one that runs is powered off, and the app opens
+     * again as the other, at the guide's firmware step if that one has none yet. Not while a
+     * firmware is downloaded or installed: that is the current device's.
+     */
+    private void switchTo(Device d) {
+        if (DownloadService.running()) {
+            android.widget.Toast.makeText(this, R.string.settings_device_busy, android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(getString(R.string.settings_device_switch, d.name))
+                .setMessage(getString(R.string.settings_device_switch_detail, Device.current(this).name))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                    final android.content.Context app = getApplicationContext();
+                    new Thread(() -> {
+                        Kernel.switchTo(app, d);
+                        runOnUiThread(() -> {
+                            startActivity(new android.content.Intent(app, MainActivity.class)
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                                            | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                            finish();
+                        });
+                    }, "switch device").start();
+                })
+                .show();
     }
 
     private void about() {
@@ -251,6 +310,38 @@ public final class SettingsActivity extends Activity {
             }
             if (newer != null) UpdateCheck.offer(this, newer, false);
         });
+    }
+
+    /** Read only when opened. No archive, saved history or share intent. */
+    private void showCrashes() {
+        Device device = Device.current(this);
+        if (device != Device.TABLET || crashes != null) return;
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.crashes_title)
+                .setMessage(R.string.crashes_reading).setPositiveButton(android.R.string.ok, null).show();
+        crashes = dialog;
+        dialog.setOnDismissListener(d -> crashes = null);
+        new Thread(() -> {
+            java.util.List<AppCrashes.Entry> entries;
+            try {
+                entries = AppCrashes.read(new java.io.File(device.home(this), "ikernel.log"));
+            } catch (IOException | SecurityException | UnsupportedOperationException e) {
+                entries = null;
+            }
+            final java.util.List<AppCrashes.Entry> found = entries;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || !dialog.isShowing()) return;
+                if (device != Device.current(this)) { dialog.dismiss(); return; }
+                if (found == null) { dialog.setMessage(getString(R.string.crashes_failed)); return; }
+                StringBuilder message = new StringBuilder(getString(R.string.crashes_scope,
+                        AppCrashes.GROUPS, AppCrashes.LIMIT / 1024));
+                if (found.isEmpty()) message.append("\n\n").append(getString(R.string.crashes_empty));
+                for (AppCrashes.Entry e : found) {
+                    message.append("\n\n").append(getString(e.extension ? R.string.crashes_extension
+                            : R.string.crashes_app, e.process, e.signal, e.count));
+                }
+                dialog.setMessage(message);
+            });
+        }, "app-crashes").start();
     }
 
     /** The logs in an archive (LogShare), made on a thread of its own, then the share sheet. */

@@ -1,20 +1,62 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-name: Sync upstream
+name: Prepare upstream updates
 on:
   schedule:
     - cron: '13,43 * * * *'
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: sync-upstream
 jobs:
-  sync:
+  prepare:
     if: github.repository == 'fengnanrui/iDroid-Pad'
     runs-on: ubuntu-latest
     steps:
-      - name: Merge upstream without replacing tablet changes
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Merge upstream into a temporary candidate
+        id: merge
+        shell: bash
         run: |
-          gh api --method POST "repos/$GITHUB_REPOSITORY/merge-upstream" -f branch=main
+          git fetch --no-tags https://github.com/tiann/iDroid.git \
+            refs/heads/main:refs/remotes/upstream/main
+          base=$(git rev-parse HEAD)
+          upstream=$(git rev-parse refs/remotes/upstream/main)
+          printf 'Pad main: `%s`\n\nUpstream main: `%s`\n\n' "$base" "$upstream" >> "$GITHUB_STEP_SUMMARY"
+          if git merge-base --is-ancestor "$upstream" "$base"; then
+            printf 'Pad main already contains this update.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          candidate="$RUNNER_TEMP/idroid-pad-upstream"
+          mkdir -p "$candidate"
+          git switch -c upstream-candidate
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git -c core.hooksPath=/dev/null merge --no-edit --no-ff --signoff "$upstream"; then
+            git bundle create "$candidate/candidate.bundle" upstream-candidate "^$base"
+            git bundle verify "$candidate/candidate.bundle"
+            printf 'Merge ready for tablet QA. Fetch the candidate bundle into a checkout that contains the recorded Pad base.\n' >> "$GITHUB_STEP_SUMMARY"
+          elif [ -n "$(git ls-files -u)" ]; then
+            git diff --name-only --diff-filter=U > "$candidate/conflicts.txt"
+            git merge --abort
+            git bundle create "$candidate/upstream.bundle" refs/remotes/upstream/main "^$base"
+            git bundle verify "$candidate/upstream.bundle"
+            printf 'Resolve the files in `conflicts.txt` on a branch from the recorded Pad base.\n' >> "$GITHUB_STEP_SUMMARY"
+          else
+            exit 1
+          fi
+          printf 'Pad base %s\nUpstream %s\n' "$base" "$upstream" > "$candidate/revisions.txt"
+          printf 'path=%s\n' "$candidate" >> "$GITHUB_OUTPUT"
+      - name: Upload the candidate and its revisions
+        if: steps.merge.outputs.path != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: idroid-pad-upstream
+          path: ${{ steps.merge.outputs.path }}
+          if-no-files-found: error
+          retention-days: 14

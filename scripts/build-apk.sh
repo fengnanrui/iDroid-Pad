@@ -28,10 +28,10 @@ rm -rf "$O" && mkdir -p "$O/classes" "$O/dex" "$O/gen"
 "$BT/aapt2" link --debug-mode --rename-manifest-package dev.idroid.mini8lab -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
   --version-code "${VERSION_CODE:-3}" --version-name "${VERSION_NAME:-0.3}" "$O/res.zip"
 scripts/build-pad-camera.sh
-mkdir -p "$O/assets/camera"
-cp -R build/guest-camera/Payload "$O/assets/camera/"
+mkdir -p "$O/assets/pad-camera"
+cp -R build/guest-camera/Payload "$O/assets/pad-camera/"
 shasum -a 256 build/guest-camera/Payload/PadCamera.app/PadCamera | cut -d' ' -f1 > "$O/assets/pad-camera.sha256"
-(cd "$O" && zip -qr base.apk assets/camera assets/pad-camera.sha256)
+(cd "$O" && zip -qr base.apk assets/pad-camera assets/pad-camera.sha256)
 javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/classes" $(find app/src "$O/gen" -name '*.java')
 "$BT/d8" --lib "$JAR" --min-api 26 --output "$O/dex" $(find "$O/classes" -name '*.class')
 (cd "$O/dex" && zip -q -j ../base.apk classes.dex)
@@ -57,8 +57,13 @@ if [ -f "$GPU_ARTIFACTS"/host/bin/gpu-host ] && [ -d "$GPU_ARTIFACTS"/bundle/rei
   "$STRIP" -o "$O/lib/arm64-v8a/libreims_vgpu_compile.so" "$GPU_ARTIFACTS"/host/bin/reims-vgpu-compile
   mkdir -p "$O/assets/gpu"
   cp -R "$GPU_ARTIFACTS"/bundle/reims-graphics.bundle "$O/assets/gpu/"
+  # The watch's (build-gpu.sh bundle), where it is built.
+  if [ -d "$GPU_ARTIFACTS"/bundle-watch/reims-graphics.bundle ]; then
+    mkdir -p "$O/assets/gpu-watch"
+    cp -R "$GPU_ARTIFACTS"/bundle-watch/reims-graphics.bundle "$O/assets/gpu-watch/"
+  fi
   (cd "$O" && zip -q -r base.apk lib/arm64-v8a/libgpuhost.so lib/arm64-v8a/libreims_vgpu.so \
-    lib/arm64-v8a/libreims_vgpu_compile.so assets/gpu)
+    lib/arm64-v8a/libreims_vgpu_compile.so assets/gpu $([ -d assets/gpu-watch ] && echo assets/gpu-watch))
   # Turnip and what loads it (scripts/build-gpu.sh driver), which the host takes where the
   # device's own driver is below the floor (app/src/.../Gpu.java), with their licenses.
   if [ -f build/gpu/driver/libvulkan_freedreno.so ]; then
@@ -82,8 +87,13 @@ if command -v go >/dev/null; then
   MODS="$(go env GOMODCACHE)"
   mkdir -p "$O/assets"
   {
-    license="$(go env GOROOT)/LICENSE"; [ -f "$license" ] || license="$(go env GOROOT)/../LICENSE"
-    echo "== Go $(go env GOVERSION)"; cat "$license"; echo
+    echo "== Go $(go env GOVERSION)"
+    go_lic=""
+    for cand in "$(go env GOROOT)/LICENSE" "$(go env GOROOT)/../LICENSE" /usr/share/licenses/golang/LICENSE /usr/share/doc/golang/copyright; do
+      if [ -f "$cand" ]; then go_lic="$cand"; break; fi
+    done
+    if [ -n "$go_lic" ]; then cat "$go_lic"; else echo "(Go BSD-3-Clause license: https://go.dev/LICENSE)"; fi
+    echo
     go version -m build/android/fwprep | awk '$1 == "dep" { print $2, $3 }' | while read -r mod ver; do
       dir="$MODS/$(echo "$mod" | sed 's/[A-Z]/!&/g' | tr 'A-Z' 'a-z')@$ver"
       lic="$(ls "$dir"/LICENSE* "$dir"/LICENCE* "$dir"/COPYING* "$dir"/UNLICENSE* 2>/dev/null | head -1)"
@@ -102,6 +112,13 @@ if [ -f "$O/lib/arm64-v8a/libvulkan_freedreno.so" ]; then
   cat build/gpu/driver/LICENSES.txt >> "$O/assets/NOTICES.txt"
   (cd "$O" && zip -q base.apk assets/NOTICES.txt)
 fi
+if [ -f build/camera/ISP.mediacapture ]; then
+  mkdir -p "$O/assets/camera"
+  cp build/camera/ISP.mediacapture "$O/assets/camera/"
+  (cd "$O" && zip -q base.apk assets/camera/ISP.mediacapture)
+else
+  echo "build-apk.sh: no build/camera/ISP.mediacapture: guest camera unavailable"
+fi
 # The speaker's driver (scripts/build-audio.sh), which the app puts into the root at every boot
 # (app/src/.../GuestFiles.java).
 if [ -f build/guest-audio/iDroidAudio.driver/iDroidAudio ]; then
@@ -112,16 +129,8 @@ else
   echo "build-apk.sh: no build/guest-audio: iOS will have no sound device"
 fi
 
-# The app installer's daemon (scripts/build-installer.sh), put into the root at every boot
-# with its launchd job (GuestFiles; the job needs libfwprep.so, below).
-if [ -f build/guest-installer/idroid-installd ]; then
-  mkdir -p "$O/assets/installer"
-  cp build/guest-installer/idroid-installd "$O/assets/installer/"
-  (cd "$O" && zip -q -r base.apk assets/installer)
-else
-  echo "build-apk.sh: no build/guest-installer: IPA files cannot be installed"
-fi
 # GuestFiles installs the bundled daemons in /usr/libexec and registers their jobs.
+scripts/build-installer.sh
 scripts/build-dns.sh
 mkdir -p "$O/assets/daemons"
 for daemon in build/guest-installer/idroid-installd build/guest-dns/idroid-dns; do

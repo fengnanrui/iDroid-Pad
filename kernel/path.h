@@ -22,7 +22,10 @@ const char* shm_dir();
 // The guest's working directory (a resolved guest path).
 const char* cwd();
 // Changes the working directory; returns 0 or a Darwin errno.
-int chdir(const char* guest);
+int chdir(const char* guest, bool per_thread = false);
+int clear_thread_cwd();
+// A forked process starts in the calling thread's directory.
+void inherit_cwd();
 
 // Resolves a guest path (relative to cwd or dirfd_guest_path if not null) to a host path.
 // follow_last: resolve a symbolic link in the last component. Returns 0 or a Darwin
@@ -30,5 +33,10 @@ int chdir(const char* guest);
 // on the result reports it.
 int resolve(const char* guest, bool follow_last, char* host_out, char* guest_out = nullptr,
             const char* base_guest = nullptr);
+
+// Resolved host paths. After link fails, return the Linux errno or zero for
+// a shared NetworkCache body. unlink_file follows unlink(2)'s return convention.
+int link_fallback(const char* src, const char* dst, int error);
+int unlink_file(const char* name);
 
 }  // namespace idroid::path

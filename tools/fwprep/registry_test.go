@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -33,13 +34,16 @@ func TestMini8FramebufferOnInternalPipe(t *testing.T) {
 	var parents []string
 	visit = func(parent *regNode) {
 		for _, child := range parent.children {
+			if child.name == "dispext0" {
+				t.Fatal("unavailable external pipe is still advertised")
+			}
 			if child.class == "IOMobileFramebufferShim" {
 				parents = append(parents, parent.name)
 			}
 			visit(child)
 		}
 	}
-	visit(buildRegistry(dt))
+	visit(buildRegistry(dt, false))
 	if len(parents) != 1 || parents[0] != "dispsec" {
 		t.Fatalf("framebuffer parents = %v, want only the internal pipe", parents)
 	}
@@ -102,7 +106,7 @@ func TestMini8RegistryRefreshKeepsExistingIDs(t *testing.T) {
 	if got := platformUUID(nil); got != miniPlatformUUID {
 		t.Fatalf("fresh UUID = %q", got)
 	}
-	reg := buildRegistry(dt)
+	reg := buildRegistry(dt, false)
 	oldPlatform := vStr("1A2B3C4D-5E6F-47C2-84AA-123456789012")
 	oldData := vStr("99A12C01-2E32-425E-9859-0123456789AB")
 	reg.children[0].props.set("IOPlatformUUID", oldPlatform)
@@ -177,9 +181,13 @@ func TestMigrateLegacyBatteryRegistry(t *testing.T) {
 	for _, tc := range []struct {
 		name, stamp string
 		hasBattery  bool
+		motion      []string // the motion services it has
 	}{
 		{name: "local IPSW without a version"},
 		{name: "version 2 without a retained tree", stamp: "2\n", hasBattery: true},
+		{name: "version 3 without a retained tree", stamp: "3\n", hasBattery: true},
+		{name: "version 4 without a retained tree", stamp: "4\n", hasBattery: true, motion: []string{"accel", "gyro", "compass"}},
+		{name: "version 7 without a retained tree", stamp: "7\n", hasBattery: true, motion: []string{"accel", "gyro", "compass", "devicemotion", "orientation"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -191,8 +199,18 @@ func TestMigrateLegacyBatteryRegistry(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			legacy := buildRegistry(dt)
+			legacy := buildRegistry(dt, false)
 			platform := legacy.children[0]
+			// Registries before version 4 have no motion sensors, version 4 no device motion
+			// or orientation.
+			kept := platform.children[:0]
+			for _, service := range platform.children {
+				motion := slices.ContainsFunc(motionServices(&ids{}), func(m *regNode) bool { return m.name == service.name })
+				if !motion || slices.Contains(tc.motion, service.name) {
+					kept = append(kept, service)
+				}
+			}
+			platform.children = kept
 			var batteryID uint64
 			for i, service := range platform.children {
 				if service.class != "AppleSmartBattery" {
@@ -207,8 +225,17 @@ func TestMigrateLegacyBatteryRegistry(t *testing.T) {
 				break
 			}
 			path := filepath.Join(dir, registryFile)
+			deviceTree := legacy.children[1]
+			if tc.stamp == "7\n" {
+				deviceTree.children = append(deviceTree.children, &regNode{
+					name: "dispext0", id: 10000, props: vDict{{"device_type", vData("ext-display-subsystem\x00")}},
+				})
+			}
 			if err := os.WriteFile(path, serializeRegistry(nodeValue(legacy)), 0o644); err != nil {
 				t.Fatal(err)
+			}
+			if tc.stamp == "7\n" {
+				deviceTree.children = deviceTree.children[:len(deviceTree.children)-1]
 			}
 			if tc.stamp != "" {
 				if err := os.WriteFile(filepath.Join(dir, registryStamp), []byte(tc.stamp), 0o644); err != nil {
@@ -234,9 +261,12 @@ func TestMigrateLegacyBatteryRegistry(t *testing.T) {
 			}
 			_, services, _ := registryNodes(children[0])
 			found := 0
+			motion := map[value]int{}
 			for _, service := range services {
 				node, _, _ := registryNodes(service)
 				class, _ := node.get("class")
+				name, _ := node.get("name")
+				motion[name]++
 				if class != vStr("AppleSmartBattery") {
 					continue
 				}
@@ -251,9 +281,94 @@ func TestMigrateLegacyBatteryRegistry(t *testing.T) {
 			if found != 1 {
 				t.Fatalf("found %d battery services", found)
 			}
+			for _, name := range []string{"accel", "gyro", "compass", "devicemotion", "orientation"} {
+				if motion[vStr(name)] != 1 {
+					t.Fatalf("found %d %s services", motion[vStr(name)], name)
+				}
+			}
 			if made, err := refreshRegistry(root, ""); err != nil || made {
 				t.Fatalf("second refresh: made %v, err %v", made, err)
 			}
 		})
+	}
+}
+
+// The fuse state that lets a phone's firmware skip its activation is the phone's alone: a
+// watch's tree keeps what its template has.
+func TestFuseStateIsThePhonesAlone(t *testing.T) {
+	tree := func(model string) *dtNode {
+		return &dtNode{
+			props: []dtProp{{name: "model", value: []byte(model + "\x00")}},
+			children: []*dtNode{{props: []dtProp{
+				{name: "name", value: []byte("chosen\x00")},
+				{name: "effective-production-status-ap", value: u32(1)},
+			}}},
+		}
+	}
+	var find func(n *regNode) *regNode
+	find = func(n *regNode) *regNode {
+		if n.name == "chosen" {
+			return n
+		}
+		for _, c := range n.children {
+			if f := find(c); f != nil {
+				return f
+			}
+		}
+		return nil
+	}
+	chosen := func(model string) vDict {
+		n := find(buildRegistry(tree(model), false))
+		if n == nil {
+			t.Fatalf("%s: no chosen", model)
+		}
+		return n.props
+	}
+	get := func(d vDict, k string) (value, bool) {
+		v, i := d.get(k)
+		return v, i >= 0
+	}
+	phone, watch := chosen("iPhone14,7"), chosen("Watch7,1")
+	if v, ok := get(phone, "effective-production-status-ap"); !ok || !bytes.Equal([]byte(v.(vData)), u32(0)) {
+		t.Errorf("phone: effective-production-status-ap = %v, want the demoted state", v)
+	}
+	if _, ok := get(phone, "certificate-production-status"); !ok {
+		t.Error("phone: no certificate-production-status")
+	}
+	if v, ok := get(watch, "effective-production-status-ap"); !ok || !bytes.Equal([]byte(v.(vData)), u32(1)) {
+		t.Errorf("watch: effective-production-status-ap = %v, want the template's", v)
+	}
+	if _, ok := get(watch, "certificate-production-status"); ok {
+		t.Error("watch: certificate-production-status was added")
+	}
+	if v, ok := get(watch, "display-scale"); !ok || !bytes.Equal([]byte(v.(vData)), u32(2)) {
+		t.Errorf("watch: display-scale = %v, want 2", v)
+	}
+}
+
+// The motion sensors' services are the phone's: nothing feeds a watch's.
+func TestMotionServicesAreThePhonesAlone(t *testing.T) {
+	tree := func(model string) *dtNode {
+		return &dtNode{props: []dtProp{{name: "model", value: []byte(model + "\x00")}}}
+	}
+	var count func(n *regNode) int
+	count = func(n *regNode) int {
+		c := 0
+		for _, m := range motionServices(&ids{}) {
+			if n.name == m.name && n.class == m.class {
+				c++
+			}
+		}
+		for _, child := range n.children {
+			c += count(child)
+		}
+		return c
+	}
+	want := len(motionServices(&ids{}))
+	if n := count(buildRegistry(tree("iPhone14,7"), false)); n != want {
+		t.Errorf("phone: %d motion services, want %d", n, want)
+	}
+	if n := count(buildRegistry(tree("Watch7,1"), false)); n != 0 {
+		t.Errorf("watch: %d motion services, want none", n)
 	}
 }

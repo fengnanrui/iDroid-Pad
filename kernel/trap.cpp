@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "commpage.h"
+#include "darwin.h"
 #include "gen/trap_names.inc"
 #include "log.h"
 #include "signals.h"
@@ -55,6 +57,13 @@ void dispatch(ucontext_t* uc) {
   Ctx c{uc, current_thread()};
   uint64_t* x = c.x();
   uint64_t num = x[16];
+  // The ARM time traps use a 32-bit call number in w16. The guest never sleeps.
+  // XNU osfmk/mach/arm/traps.h: MACH_ARM_TRAP_ABSTIME and MACH_ARM_TRAP_CONTTIME.
+  constexpr int32_t kArmAbsTime = -3, kArmContTime = -4;
+  if (static_cast<int32_t>(num) == kArmAbsTime || static_cast<int32_t>(num) == kArmContTime) {
+    x[0] = commpage::absolute_time();
+    return;
+  }
   if (num == 0x80000000ull) {  // platform call
     switch (static_cast<uint32_t>(x[3])) {
       case 2:  // set cthread: the guest's TPIDRRO_EL0, which its code reads from x18
@@ -86,6 +95,9 @@ void dispatch(ucontext_t* uc) {
     return;
   }
   int n = static_cast<int>(num);
+  const uint64_t orig_x0 = x[0];
+  const uint64_t orig_x16 = x[16];
+  const uint64_t orig_pstate = uc->uc_mcontext.pstate;
   uint64_t a[9];
   if (n == 0) {
     n = static_cast<int>(x[0]);
@@ -97,13 +109,57 @@ void dispatch(ucontext_t* uc) {
   ILOG(kEnter, "[%d] > %s(%#llx, %#llx, %#llx, %#llx)", c.th ? c.th->host_tid : 0, bsd_name(n),
        (unsigned long long)a[0], (unsigned long long)a[1], (unsigned long long)a[2], (unsigned long long)a[3]);
   if (log_on(Log::kTrap) && log_on(Log::kCaller)) log_frames(c.th ? c.th->host_tid : 0, uc);
+  if (__builtin_expect(n == gen::B_sigreturn, 0)) {
+    int err = 0;
+    if (guest_sigreturn(c.th, uc, a[0], static_cast<int>(a[1]), &err)) {
+      ILOG(kTrap, "[%d] sigreturn(%#llx, %#llx) -> pc %#llx", c.th ? c.th->host_tid : 0,
+           (unsigned long long)a[0], (unsigned long long)a[1],
+           (unsigned long long)uc->uc_mcontext.pc);
+      return;
+    }
+    constexpr uint64_t kCarry = 1ull << 29;
+    if (err) {
+      x[0] = static_cast<uint64_t>(err);
+      uc->uc_mcontext.pstate |= kCarry;
+    } else {
+      x[0] = 0;
+      x[1] = 0;
+      uc->uc_mcontext.pstate &= ~kCarry;
+    }
+    return;
+  }
   Sys r = bsd(c, n, a);
   ILOG(kTrap, "[%d] %s(%#llx, %#llx, %#llx, %#llx) = %s%#llx", c.th ? c.th->host_tid : 0,
        bsd_name(n), (unsigned long long)a[0], (unsigned long long)a[1], (unsigned long long)a[2],
        (unsigned long long)a[3], r.err ? "errno " : "",
        (unsigned long long)(r.err ? static_cast<uint64_t>(r.err) : r.v0));
   constexpr uint64_t kCarry = 1ull << 29;
-  if (r.err) {
+  if (__builtin_expect(r.err != 0, 0)) {
+    if (__builtin_expect(r.err == darwin::EINTR_ && c.th != nullptr, 0)) {
+      switch (n) {
+        case gen::B_read: case gen::B_read_nocancel:
+        case gen::B_write: case gen::B_write_nocancel:
+        case gen::B_pread: case gen::B_pread_nocancel:
+        case gen::B_pwrite: case gen::B_pwrite_nocancel:
+        case gen::B_readv: case gen::B_readv_nocancel:
+        case gen::B_writev: case gen::B_writev_nocancel:
+        case gen::B_wait4: case gen::B_wait4_nocancel:
+        case gen::B_accept: case gen::B_accept_nocancel:
+        case gen::B_recvfrom: case gen::B_recvfrom_nocancel:
+        case gen::B_recvmsg: case gen::B_recvmsg_nocancel:
+        case gen::B_sendto: case gen::B_sendto_nocancel:
+        case gen::B_sendmsg: case gen::B_sendmsg_nocancel:
+        case gen::B_flock:
+          c.th->restart_pc = uc->uc_mcontext.pc - 4;
+          c.th->restart_x0 = orig_x0;
+          c.th->restart_x16 = orig_x16;
+          c.th->restart_pstate = orig_pstate;
+          c.th->can_restart = 1;
+          break;
+        default:
+          break;
+      }
+    }
     x[0] = static_cast<uint64_t>(r.err);
     uc->uc_mcontext.pstate |= kCarry;
   } else {

@@ -1,52 +1,20 @@
 --- a/reader.go
 +++ b/reader.go
-@@ -5,6 +5,7 @@
- 	"cmp"
- 	"compress/zlib"
- 	"crypto/sha256"
+@@ -7,0 +8 @@
 +	"crypto/sha3"
- 	"encoding/binary"
- 	"fmt"
- 	"io"
-@@ -65,6 +66,9 @@
- 	cmpRsrcLZBitmap     = uint32(types.CMP_RSRC_LZBITMAP)
- )
- 
+@@ -67,0 +69,3 @@
 +// SHA3-256 over a 4 KiB APFS node, as declared by the integrity metadata in 24B8156.
 +const hashSHA3_256_4K = 0x106
 +
- var le = binary.LittleEndian
- 
- // Reader reads a single-volume, 4 KiB-block APFS container, such as the sealed
-@@ -73,7 +77,7 @@
- // Every block must pass its object checksum. The one exception is a header-less
- // node of the file-system or file-extent tree on a volume that declares
- // APFS_INCOMPAT_SEALED_VOLUME. Children of a hashed file-system tree node are
+@@ -76 +80 @@
 -// also verified against the SHA-256 their parent holds. The volume seal itself
 +// also verified against the digest their parent holds. The volume seal itself
- // is not verified.
- //
- // Memory use is bounded by fixed-size caches. A Reader is not safe for
-@@ -86,13 +90,14 @@
- 	rootOID     uint64
- 	root        uint64
- 	extentRoot  uint64
+@@ -88,0 +93 @@
 +	hashType    uint32
- 	sealed      bool // the volume sets APFS_INCOMPAT_SEALED_VOLUME
- 	cache       *lru.Cache[uint64, *readerBlock]
- }
- 
- // readerBlock is a cached block. checksummed records whether its object
- // checksum verified, so a header-less node cached for a sealed tree is never
+@@ -95 +100 @@
 -// handed to a caller that requires a checksum. sum is its SHA-256 once a
 +// handed to a caller that requires a checksum. sum is its digest once a
- // sealed parent has asked for it.
- type readerBlock struct {
- 	data        []byte
-@@ -212,6 +217,29 @@
- 	r.rootOID = le.Uint64(volume[136:])
- 	r.extentRoot = le.Uint64(volume[1032:])
- 	r.sealed = le.Uint64(volume[56:])&uint64(types.APFS_INCOMPAT_SEALED_VOLUME) != 0
+@@ -214,0 +220,23 @@
 +	if r.sealed {
 +		// The volume's integrity metadata object is addressed through its object map.
 +		// The on-disk type is at byte 40, following the object header, version and flags.
@@ -70,22 +38,10 @@
 +			}
 +		}
 +	}
- 	r.root, err = r.mapping(r.omap, r.rootOID, r.transaction)
- 	if err != nil {
- 		return nil, err
-@@ -244,7 +272,7 @@
- 
- // treeBlock returns a file-system or file-extent tree node. On a sealed volume
- // the node may be header-less instead of checksummed, and a non-empty hash
+@@ -247 +275 @@
 -// must match its SHA-256.
 +// must match the digest selected by the volume.
- func (r *Reader) treeBlock(address uint64, hash []byte) ([]byte, error) {
- 	block, err := r.load(address, r.sealed)
- 	if err != nil {
-@@ -252,7 +280,12 @@
- 	}
- 	if len(hash) > 0 {
- 		if !block.summed {
+@@ -255 +283,6 @@
 -			block.sum, block.summed = sha256.Sum256(block.data), true
 +			if r.hashType == hashSHA3_256_4K {
 +				block.sum = sha3.Sum256(block.data)
@@ -93,24 +49,11 @@
 +				block.sum = sha256.Sum256(block.data)
 +			}
 +			block.summed = true
- 		}
- 		if !bytes.Equal(hash, block.sum[:]) {
- 			return nil, fmt.Errorf("APFS child hash mismatch")
 --- a/reader_test.go
 +++ b/reader_test.go
-@@ -4,6 +4,7 @@
- 	"bytes"
- 	"compress/zlib"
- 	"crypto/sha256"
+@@ -6,0 +7 @@
 +	"crypto/sha3"
- 	"encoding/binary"
- 	"encoding/hex"
- 	"errors"
-@@ -896,4 +897,25 @@
- 			}
- 		}
- 	})
-+}
+@@ -899,0 +901,21 @@
 +
 +func TestReaderSHA3SealedChild(t *testing.T) {
 +	image := rangedFixture()
@@ -131,27 +74,17 @@
 +	if _, err := fs.treeBlock(7, digest[:]); err == nil {
 +		t.Fatal("accepted a corrupted SHA3-256 node")
 +	}
- }
++}
 --- a/apfs.go
 +++ b/apfs.go
-@@ -543,5 +543,5 @@
- 		}
- 		if err := root.MkdirAll(path, 0755); err != nil {
+@@ -545 +545 @@
 -			return fmt.Errorf("failed to create directory %s: %v", path, err)
 +			return fmt.Errorf("failed to create directory %s: %w", path, err)
- 		}
- 		children, err := a.fsOMapBtree.GetFSRecordsForOid(a.r, a.FSRootBtree, types.OidT(val.FileID), types.XidT(^uint64(0)))
 --- a/apfs_test.go
 +++ b/apfs_test.go
-@@ -3,4 +3,5 @@
- import (
- 	"bytes"
+@@ -4,0 +5 @@
 +	"errors"
- 	"fmt"
- 	"io"
-@@ -170,6 +171,10 @@
- 			}
- 			err := copyTestFS(records...).Copy("/source", dest)
+@@ -172,2 +173,6 @@
 -			if err == nil || !strings.Contains(err.Error(), "path escapes from parent") {
 -				t.Fatalf("Copy error = %v, want root escape error", err)
 +			// Some Go versions reject an existing directory symlink at mkdirat
@@ -160,5 +93,3 @@
 +			blockedDirectory := strings.HasSuffix(scenario, "directory") && errors.Is(err, os.ErrExist)
 +			if err == nil || (!blockedDirectory && !strings.Contains(err.Error(), "path escapes from parent")) {
 +				t.Fatalf("Copy error = %v, want confinement to reject the path", err)
- 			}
- 			got, err := os.ReadFile(outsideFile)
