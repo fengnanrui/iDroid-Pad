@@ -1,13 +1,12 @@
-From 711371b0bd3b9f11f99706df3d4d3495e880dc4c Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: iDroid-Pad contributors <idroid@localhost>
 Date: Sat, 12 Dec 2026 01:33:03 +0800
 Subject: [PATCH] Select the Mini tablet Metal limits
 
 Retain the tablet adaptation above the upstream patch series.
-
 ---
- guest/bundle/src/RgfxFeatureProfile.hpp | 52 +++++++++++++++++----------------
- guest/bundle/src/RgfxMetalDevice.mm     |  8 ++---
+ guest/bundle/src/RgfxFeatureProfile.hpp | 52 +++++++++++++------------
+ guest/bundle/src/RgfxMetalDevice.mm     |  8 ++--
  2 files changed, 31 insertions(+), 29 deletions(-)
 
 diff --git a/guest/bundle/src/RgfxFeatureProfile.hpp b/guest/bundle/src/RgfxFeatureProfile.hpp

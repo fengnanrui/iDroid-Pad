@@ -6,8 +6,10 @@ Subject: [PATCH] Sign extend YCbCr weights and preserve 444 texel centres
 The Adreno 840 produced unsigned green coefficients in integer reads,
 and sampled adjacent colours even at 4K texel centres. Preserve fractional
 samples and chroma siting on 420. Tested against ycbcr_planes on OPD2515.
-
 ---
+ .../metal2vulkan/src/lower/texture/planes.rs  | 33 ++++++++++++++++++-
+ 1 file changed, 32 insertions(+), 1 deletion(-)
+
 diff --git a/crates/metal2vulkan/src/lower/texture/planes.rs b/crates/metal2vulkan/src/lower/texture/planes.rs
 index e9368916fdc2c915d33a17809ed8bbdc1f589522..ee1501407f6ae888ace0cd7ee83b11e2ad501433 100644
 --- a/crates/metal2vulkan/src/lower/texture/planes.rs
