@@ -161,7 +161,7 @@ the app's network access:
 - Outbound access is enabled by default for every guest app and background service,
   including daemons started before an app is opened.
 - The optional `idroid-dns` daemon answers `Network.framework` address lookups through
-  Android's resolver (IPv4 only). `Network.framework` sees a single interface; route availability changes wake its NECP monitors.
+  Android's resolver (IPv4 only). `Network.framework` sees a single interface; route availability or source-address changes wake its NECP monitors.
   The panel publishes Android network changes via an atomic update of `network-v4`.
   The guest also polls the route every three seconds while clients are registered.
 - Listening sockets accept connections from the device itself only (loopback), so firmware
