@@ -479,6 +479,7 @@ public final class MainActivity extends Activity {
         bootWatch = new Thread(() -> {
             for (int i = 0; i < 150; i++) {
                 android.os.SystemClock.sleep(2000);
+                if (boot != Kernel.generation()) return;  // let go of the old activity
                 if (!Kernel.ended()) continue;
                 String why = Kernel.why(app);
                 Kernel.report(boot, () -> panel.showFailure(  // unless a later boot took over
