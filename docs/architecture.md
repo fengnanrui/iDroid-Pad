@@ -164,6 +164,8 @@ the app's network access:
   Android's resolver (IPv4 only). `Network.framework` sees a single interface; route availability or source-address changes wake its NECP monitors.
   The panel publishes Android network changes via an atomic update of `network-v4`.
   The guest also polls the route every three seconds while clients are registered.
+  If the DNS daemon's private UDP listener is temporarily busy, it retries without
+  dropping its DNS-SD listener or announcing an unavailable DNS service.
 - Listening sockets accept connections from the device itself only (loopback), so firmware
   services that bind every interface (`lockdownd`, remote pairing) are not exposed on the
   Android device's network.
