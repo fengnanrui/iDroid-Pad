@@ -66,7 +66,7 @@ final class VolumeLink {
                 outgoing.clear();  // a step of a link that went is not this link's
                 Thread writer = new Thread(() -> write(s), "volume-link-out");
                 writer.start();
-                DataInputStream in = new DataInputStream(s.getInputStream());
+                DataInputStream in = new DataInputStream(new LocalSocketInput(s.getInputStream()));
                 while (running) {
                     in.readFully(record);
                     java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(record).order(java.nio.ByteOrder.LITTLE_ENDIAN);

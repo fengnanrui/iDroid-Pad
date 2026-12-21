@@ -33,6 +33,13 @@ backport replaces an integration branch. `VERSION_NAME` and `VERSION_CODE` remai
 available as explicit development overrides. Keep the existing `build/debug.keystore`
 when building an upgrade; a newly generated key cannot update an existing installation.
 
+For a Pad release use `IDROID_RELEASE=1 scripts/build-apk.sh`. This requires the
+existing keystore, GPU, camera, audio and firmware-preparation build inputs, and
+checks the resulting APK against the public release certificate fingerprint in
+`app/version.conf`. Missing components or a different signer stop the release build.
+Use `IDROID_GPU_ARTIFACTS=/path/to/built/gpu` to package previously built compatible
+GPU components. Ordinary development builds retain their optional-component behavior.
+
 Build each component and pack the APK:
 
 ```sh

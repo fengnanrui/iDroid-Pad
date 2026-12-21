@@ -17,6 +17,8 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 
 /**
  * The downloaded firmware made into the root iOS boots: libfwprep.so (tools/fwprep, a
@@ -116,6 +118,10 @@ final class FirmwareInstall {
         File socketPath = local == null || backup ? null : new File(home, "ipsw-" + UUID.randomUUID().toString().substring(0, 12) + ".sock");
         File input = backup ? new File(home, "firmware.restore") : FirmwareDownload.dir(context);
         try (ParcelFileDescriptor fd = socketPath == null ? null : context.getContentResolver().openFileDescriptor(local, "r")) {
+            // A missing boot marker is not proof that root is disposable. It may still
+            // contain the user's Data volume, or be a symlink to an existing system.
+            if (!repair && Files.exists(root.toPath(), LinkOption.NOFOLLOW_LINKS))
+                throw new IOException("Existing system files found. Installation stopped to preserve your firmware and data; back up or recover the existing system before reinstalling.");
             if (socketPath != null && fd == null) throw new IOException("Cannot open local IPSW");
             if (backup) {
                 if (device != Device.TABLET || repair) throw new IOException("Mini 8 backup requires a fresh tablet setup");
@@ -183,8 +189,8 @@ final class FirmwareInstall {
             }
             if (exit != 0 || !finished) throw new IOException(lastError != null ? lastError : "fwprep exited with " + exit);
             if (!repair) {
-                if (root.exists() && !deleteTree(root)) throw new IOException("cannot remove the old " + root);
-                if (!staging.renameTo(root)) throw new IOException("cannot rename " + staging);
+                // Never replace an existing root, including one created during preparation.
+                Files.move(staging.toPath(), root.toPath());
             }
             status.done = total();
             status.phase = Phase.DONE;

@@ -42,7 +42,9 @@ final class MotionSensors implements SensorEventListener {
     private final int[] micros = new int[6];  // what each is on at; 0: off
     private final HandlerThread thread = new HandlerThread("motion-sensors");
     private final Handler handler;
-    private boolean watchingDisplay;  // guarded by this
+    private final Object postLock = new Object();
+    private boolean closed;  // guarded by postLock
+    private boolean watchingDisplay;  // all sensor state is confined to handler
 
     @SuppressWarnings("deprecation")  // the activity's display on Android 8 and 9
     MotionSensors(Context context, PanelLink link) {
@@ -67,8 +69,20 @@ final class MotionSensors implements SensorEventListener {
         return s != null ? s : manager.getDefaultSensor(otherwise);
     }
 
+    // Registration and sensor state share the event thread. Binder calls must not
+    // stall the panel reader or Android's UI thread during reconnects and rotation.
+    private void post(Runnable task) {
+        synchronized (postLock) {
+            if (!closed) handler.post(task);
+        }
+    }
+
     /** iOS wants a sample of `sensor` every `us` microseconds; 0: none. */
-    synchronized void rate(int sensor, int us) {
+    void rate(int sensor, int us) {
+        post(() -> rateOnHandler(sensor, us));
+    }
+
+    private void rateOnHandler(int sensor, int us) {
         if (sensor < 1 || sensor > 5 || micros[sensor] == us) return;
         if (sensor == DEVICE_MOTION) {
             if (rotation == null) return;
@@ -82,7 +96,7 @@ final class MotionSensors implements SensorEventListener {
         } else if (sensor == ORIENTATION) {
             if (watchingDisplay) {
                 micros[sensor] = us;
-                if (us != 0) reportDisplayRotation(true);
+                if (us != 0) reportDisplayRotationOnHandler(true);
                 return;
             }
             if (gravity == null) return;
@@ -99,15 +113,24 @@ final class MotionSensors implements SensorEventListener {
     }
 
     /** Tablet orientation also needs an initial sample if locationd subscribes after boot. */
-    synchronized void connected() {
+    void connected() {
+        post(this::connectedOnHandler);
+    }
+
+    private void connectedOnHandler() {
         if (tabletDisplay == null || displays == null) return;
+        if (watchingDisplay) return;
         watchingDisplay = true;
         displays.registerDisplayListener(displayRotation, handler);
-        reportDisplayRotation(true);
+        reportDisplayRotationOnHandler(true);
     }
 
     /** All off: the link is gone (a new one says again what it wants). */
-    synchronized void off() {
+    void off() {
+        post(this::offOnHandler);
+    }
+
+    private void offOnHandler() {
         manager.unregisterListener(this);
         manager.unregisterListener(motion);
         manager.unregisterListener(orientation);
@@ -119,7 +142,11 @@ final class MotionSensors implements SensorEventListener {
     }
 
     void quit() {
-        off();
+        synchronized (postLock) {
+            if (closed) return;
+            closed = true;
+            handler.post(this::offOnHandler);
+        }
         thread.quitSafely();
     }
 
@@ -187,12 +214,16 @@ final class MotionSensors implements SensorEventListener {
         @Override public void onDisplayAdded(int id) { }
         @Override public void onDisplayRemoved(int id) { }
         @Override public void onDisplayChanged(int id) {
-            if (tabletDisplay.getDisplayId() == id) reportDisplayRotation(false);
+            if (tabletDisplay.getDisplayId() == id) reportDisplayRotationOnHandler(false);
         }
     };
 
     /** Follow the tablet window even when the tablet is flat or Android locks its orientation. */
-    synchronized void reportDisplayRotation(boolean resend) {
+    void reportDisplayRotation(boolean resend) {
+        post(() -> reportDisplayRotationOnHandler(resend));
+    }
+
+    private void reportDisplayRotationOnHandler(boolean resend) {
         if (!watchingDisplay) return;
         int rotation = tabletDisplay.getRotation();
         int value;

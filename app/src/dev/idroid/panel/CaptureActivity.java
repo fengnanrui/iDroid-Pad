@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.Manifest;
@@ -169,7 +171,10 @@ public final class CaptureActivity extends Activity implements TextureView.Surfa
                         refresh();
                     } catch (CameraAccessException | RuntimeException e) { fail("无法取景"); }
                 }
-                @Override public void onConfigureFailed(CameraCaptureSession s) { if(attempt==generation) fail("镜头不支持此取景配置"); }
+                @Override public void onConfigureFailed(CameraCaptureSession s) {
+                    s.close();
+                    if(attempt==generation) fail("镜头不支持此取景配置");
+                }
             },null);
         } catch (CameraAccessException | RuntimeException e) { fail("无法配置摄像头"); }
     }

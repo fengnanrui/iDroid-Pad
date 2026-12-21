@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 package dev.idroid.panel;
 
 import android.app.Activity;
@@ -31,6 +33,7 @@ final class TabletCamera {
     }
 
     void start() {
+        if (active && observer != null) return;
         active = true;
         // A full boot can start after the Android activity is already visible.
         if (!exchange.isDirectory() && !exchange.mkdirs()) return;
@@ -40,8 +43,16 @@ final class TabletCamera {
             }
         };
         observer.startWatching();
+        drain();
+    }
+
+    private void drain() {
+        if (!active || state.contains("id")) return;
         String[] queued = exchange.list((d,n) -> n.startsWith("take-"));
-        if (queued != null) for (String name : queued) consume(name);
+        if (queued != null) for (String name : queued) {
+            consume(name);
+            if (state.contains("id")) break;
+        }
     }
 
     void stop() {
@@ -64,7 +75,8 @@ final class TabletCamera {
         File request = new File(exchange, name);
         if (!request.exists()) return;
         try {
-            if (!state.edit().putString("id", id).commit()) throw new IllegalStateException("cannot save camera request");
+            if (!state.edit().putString("id", id).putBoolean("confirmed", false).commit())
+                throw new IllegalStateException("cannot save camera request");
             launched = id;
             activity.startActivityForResult(new Intent(activity, CaptureActivity.class).putExtra("capture", id), REQUEST);
         } catch (RuntimeException error) {
@@ -130,7 +142,12 @@ final class TabletCamera {
     private void discard(String id) {
         new File(exchange, "take-" + id).delete();
         cache(activity, id).delete();
-        state.edit().clear().commit();
-        launched = null;
+        // Completion can arrive from an Activity that was replaced while copying.
+        // It owns only this request, never a newer Activity's pending capture.
+        if (id.equals(state.getString("id", ""))) state.edit().clear().commit();
+        if (id.equals(launched)) launched = null;
+        // Requests observed while busy remain on disk; resume them after completion.
+        if (active && !new File(exchange, "take-" + id).exists())
+            new android.os.Handler(activity.getMainLooper()).post(this::drain);
     }
 }

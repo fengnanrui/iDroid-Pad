@@ -1136,13 +1136,21 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       // the shared memory objects (so they too last until the next boot). The guest's
       // sem_t* is the descriptor.
       const char* nm = gstr(a[0]);
+      if (!nm) { *out = Sys::fail(d::EFAULT_); return true; }
+      if (!*nm) { *out = Sys::fail(d::EINVAL_); return true; }
       char safe[256];
       size_t k = 0;
-      for (const char* q = nm; *q && k < sizeof safe - 1; ++q) safe[k++] = *q == '/' ? '_' : *q;
+      for (const char* q = nm; *q; ++q) {
+        if (k == sizeof safe - 1) { *out = Sys::fail(d::ENAMETOOLONG_); return true; }
+        safe[k++] = *q == '/' ? '_' : *q;
+      }
       safe[k] = 0;
       const char* hdir = path::shm_dir();
+      int len = snprintf(hp, sizeof hp, "%s/sem-%s", hdir, safe);
+      if (len < 0 || static_cast<size_t>(len) >= sizeof hp) {
+        *out = Sys::fail(d::ENAMETOOLONG_); return true;
+      }
       mkdir(hdir, 0777);
-      snprintf(hp, sizeof hp, "%s/sem-%s", hdir, safe);
       if (n == B_sem_unlink) { *out = host(unlink(hp)); return true; }
       int oflag = static_cast<int>(a[1]);
       int lf = O_RDWR | O_CLOEXEC;
@@ -1153,17 +1161,31 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       int fd = open(hp, O_RDWR | O_CLOEXEC);
       if (fd >= 0 && (lf & O_EXCL) && (lf & O_CREAT)) { close(fd); *out = Sys::fail(d::EEXIST_); return true; }
       if (fd < 0 && (lf & O_CREAT)) {
-        char tmp[path::kMax + 32];
-        snprintf(tmp, sizeof tmp, "%s.%d", hp, getpid());
-        fd = open(tmp, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+        static std::atomic<uint64_t> g_sem_tmp_seq{0};
+        char tmp[path::kMax + 64];
+        for (int attempt = 0; attempt < 256; ++attempt) {
+          int tlen = snprintf(tmp, sizeof tmp, "%s.%d.%llu", hp, static_cast<int>(getpid()),
+                              static_cast<unsigned long long>(g_sem_tmp_seq.fetch_add(1, std::memory_order_relaxed)));
+          if (tlen < 0 || static_cast<size_t>(tlen) >= sizeof tmp) {
+            *out = Sys::fail(d::ENAMETOOLONG_); return true;
+          }
+          fd = open(tmp, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+          if (fd >= 0 || errno != EEXIST) break;
+        }
+        if (fd < 0 && errno == EEXIST) errno = EIO;
         if (fd >= 0) {
           uint32_t v = static_cast<uint32_t>(a[3]);
-          bool ok = pwrite(fd, &v, 4, 0) == 4 && ftruncate(fd, 4096) == 0;
+          ssize_t wrote = pwrite(fd, &v, 4, 0);
+          int err = wrote == 4 ? 0 : (wrote < 0 ? errno : EIO);
+          if (!err && ftruncate(fd, 4096) != 0) err = errno;
           // (Not link(): Android's policy forbids hard links here.)
-          if (!ok || syscall(SYS_renameat2, AT_FDCWD, tmp, AT_FDCWD, hp, 1 /*RENAME_NOREPLACE*/) != 0) {
-            close(fd);  // lost a race: the other one's is the semaphore
+          if (!err && syscall(SYS_renameat2, AT_FDCWD, tmp, AT_FDCWD, hp, 1 /*RENAME_NOREPLACE*/) != 0)
+            err = errno;
+          if (err) {
+            close(fd);
             unlink(tmp);
-            fd = ok ? open(hp, O_RDWR | O_CLOEXEC) : -1;
+            if (err == EEXIST && !(lf & O_EXCL)) fd = open(hp, O_RDWR | O_CLOEXEC);
+            else { fd = -1; errno = err; }
           }
         }
       }
