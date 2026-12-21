@@ -23,7 +23,8 @@ public final class MainActivity extends Activity {
     /** Wait before re-hiding unexpectedly visible bars so transient swipe peeks are not fought. */
     private static final long IMMERSIVE_REHIDE_DELAY_MS = 2000;
 
-    private PanelLink link;
+    private final java.lang.ref.WeakReference<MainActivity> self = new java.lang.ref.WeakReference<>(this);
+    private volatile PanelLink link;
     private AudioLink sound;
     private CameraLink camera;
     private HapticLink haptics;         // iOS's haptics, for this device's motor
@@ -427,17 +428,8 @@ public final class MainActivity extends Activity {
                 startLink.start(port);
                 startSound.start(port + 1);
             }
-            if (homeReady != null) homeReady.start();  // after the boot: a new one has removed what the last said
-            if (state == Kernel.State.FAILED)
-                panel.setStatus(Device.current(app).words(app.getString(R.string.status_failed)).toString(),
-                        app.getString(R.string.status_failed_detail));
-            else if (first) {
-                panel.clearFailure();  // a first boot on its way is not the failure the last one left
-                panel.setStatus(app.getString(R.string.status_first_boot), app.getString(R.string.status_first_boot_detail));
-            }
-            else if (Kernel.started())
-                panel.clearFailure();  // a new system: the failure the last boot ended with is not its own
-            if (state == Kernel.State.RUNNING && Kernel.started()) watchBoot(app);
+            startHomeReady(startLink);
+            bootComplete(startLink, app, first, state);
         }, "boot").start();
         if (!isInPictureInPictureMode()) openCameraLink();
         haptics = HapticLink.open(this);
@@ -449,6 +441,29 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(ringerMode, ringer, android.content.Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(ringerMode, ringer);
         startLink.ringer(audio.getRingerMode() == android.media.AudioManager.RINGER_MODE_NORMAL);
+    }
+
+    /** Observe only a live connection; keep directory/FileObserver I/O on the boot worker. */
+    private void startHomeReady(PanelLink source) {
+        if (homeReady != null) synchronized (homeReady) {
+            // onStop stops the connection before taking this same observer lock.
+            if (!source.stopped()) homeReady.start();
+        }
+    }
+
+    /** Drop retired boot completions. Keep status drawing off the UI: it can wait for a canvas. */
+    private void bootComplete(PanelLink source, android.content.Context app, boolean first, Kernel.State state) {
+        if (source != link || source.stopped() || isDestroyed()) return;
+        if (state == Kernel.State.FAILED)
+            panel.setStatus(Device.current(app).words(app.getString(R.string.status_failed)).toString(),
+                    app.getString(R.string.status_failed_detail));
+        else if (first) {
+            panel.clearFailure();  // a first boot on its way is not the failure the last one left
+            panel.setStatus(app.getString(R.string.status_first_boot), app.getString(R.string.status_first_boot_detail));
+        }
+        else if (Kernel.started())
+            panel.clearFailure();  // a new system: the failure the last boot ended with is not its own
+        if (state == Kernel.State.RUNNING && Kernel.started()) watchBoot(app);
     }
 
     /**
@@ -476,15 +491,19 @@ public final class MainActivity extends Activity {
         // that is not a reason to leave this boot unwatched.
         if (bootWatch != null && bootWatch.isAlive() && bootWatched == boot) return;
         bootWatched = boot;
+        final java.lang.ref.WeakReference<MainActivity> owner = self;
         bootWatch = new Thread(() -> {
             for (int i = 0; i < 150; i++) {
                 android.os.SystemClock.sleep(2000);
-                if (boot != Kernel.generation()) return;  // let go of the old activity
+                if (owner.get() == null || boot != Kernel.generation()) return;
                 if (!Kernel.ended()) continue;
                 String why = Kernel.why(app);
-                Kernel.report(boot, () -> panel.showFailure(  // unless a later boot took over
-                        Device.current(app).words(app.getString(R.string.status_failed)).toString(),
-                        why != null ? why : app.getString(R.string.status_failed_detail)));
+                Kernel.report(boot, () -> {  // unless a later boot or Activity took over
+                    MainActivity activity = owner.get();
+                    if (activity != null) activity.panel.showFailure(
+                            Device.current(app).words(app.getString(R.string.status_failed)).toString(),
+                            why != null ? why : app.getString(R.string.status_failed_detail));
+                });
                 return;
             }
         }, "boot-watch");
@@ -541,6 +560,12 @@ public final class MainActivity extends Activity {
         if (step > maxVolume) step = maxVolume;
         if (audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) != step)
             audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, step, 0);
+    }
+
+    @Override
+    protected void onDestroy() {
+        self.clear();
+        super.onDestroy();
     }
 
     @Override

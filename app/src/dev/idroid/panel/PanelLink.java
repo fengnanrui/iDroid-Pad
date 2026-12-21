@@ -71,6 +71,8 @@ final class PanelLink {
         writer.start();
     }
 
+    boolean stopped() { return !running; }
+
     void stop() {
         Socket s;
         Thread r, w;

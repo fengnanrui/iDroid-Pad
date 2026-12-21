@@ -1237,15 +1237,16 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 int f = fingerOf(e.getPointerId(i), false);
                 if (f >= 0) {
                     float inward = homeStartX - e.getX(i);
-                    boolean sideHome = action == MotionEvent.ACTION_UP && rightSwipe
+                    boolean canceled = (e.getFlags() & MotionEvent.FLAG_CANCELED) != 0;
+                    boolean sideHome = !canceled && action == MotionEvent.ACTION_UP && rightSwipe
                             && inward >= HOME_TRAVEL_DP * density
                             && Math.abs(e.getY(i) - homeStartY) < inward / 2;
                     float rise = homeStartY - e.getY(i);
-                    boolean bottomHome = action == MotionEvent.ACTION_UP && homeSwipe
+                    boolean bottomHome = !canceled && action == MotionEvent.ACTION_UP && homeSwipe
                             && rise >= HOME_TRAVEL_DP * density && Math.abs(e.getX(i) - homeStartX) < rise / 2;
                     // A Home swipe is one action. Do not also commit the drag to the guest.
                     boolean takeHome = sideHome || bottomHome;
-                    send(timeOf(e), f, takeHome ? PanelLink.CANCEL : PanelLink.UP, e.getX(i), e.getY(i));
+                    send(timeOf(e), f, canceled || takeHome ? PanelLink.CANCEL : PanelLink.UP, e.getX(i), e.getY(i));
                     pointerOfFinger[f] = -1;
                     if (takeHome) sendHome();
                 }

@@ -5,6 +5,7 @@ package dev.idroid.panel;
 import android.Manifest;
 import android.app.Activity;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Matrix;
@@ -21,7 +22,7 @@ import android.view.*;
 import android.widget.*;
 
 import java.io.File;
-import java.io.FileOutputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
@@ -36,16 +37,25 @@ public final class CaptureActivity extends Activity implements TextureView.Surfa
     private ImageReader photos;
     private Surface surface;
     private Size stream;
-    private File output;
+    private CapturePhoto<Bitmap> photo;
+    private CapturePhoto.State photoState = CapturePhoto.State.LOADING;
+    private boolean destroyed, permissionAsked;
     private int facing = CameraCharacteristics.LENS_FACING_BACK, sensor, generation;
-    private boolean active, opening, taking, reviewing, confirmed;
+    private boolean active, opening, taking, reviewing;
 
+    @SuppressWarnings("unchecked")
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         String id = getIntent().getStringExtra("capture");
         if (id == null || !TabletCamera.validId(id)) { finish(); return; }
-        output = TabletCamera.cache(this, id);
-        reviewing = state != null && state.getBoolean("review") && output.length() > 0;
+        Object retained = getLastNonConfigurationInstance();
+        photo = retained instanceof CapturePhoto ? (CapturePhoto<Bitmap>) retained : createPhoto(getApplicationContext(), id);
+        if (retained == null) {
+            String saved = state == null ? null : state.getString("photo");
+            if (saved == null && state != null && state.getBoolean("review"))
+                saved = TabletCamera.cache(this, id).getName(); // pre-0.6.168 review state
+            photo.restore(saved);
+        }
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         preview = new TextureView(this);
@@ -63,30 +73,22 @@ public final class CaptureActivity extends Activity implements TextureView.Surfa
         status.setGravity(Gravity.CENTER);
         controls.addView(status);
         LinearLayout buttons = new LinearLayout(this);
-        Button cancel = new Button(this); cancel.setText("取消"); cancel.setOnClickListener(v -> finish());
+        Button cancel = new Button(this); cancel.setText("取消"); cancel.setOnClickListener(v -> { if (!confirming()) finish(); });
         flip = new Button(this); flip.setText("切换镜头");
         flip.setOnClickListener(v -> {
-            if (reviewing) { reviewing = false; output.delete(); review.setImageDrawable(null); refresh(); open(); }
+            if (reviewing) { photo.retake(); }
             else { facing = facing == CameraCharacteristics.LENS_FACING_BACK ? CameraCharacteristics.LENS_FACING_FRONT : CameraCharacteristics.LENS_FACING_BACK; close(); open(); }
         });
         shutter = new Button(this); shutter.setOnClickListener(v -> {
             if (!reviewing) { capture(); return; }
-            if (!TabletCamera.confirm(this, id)) {
-                status.setText("无法确认照片，可重试");
-                return;
-            }
-            confirmed = true;
-            setResult(RESULT_OK);
-            finish();
+            photo.confirm();
         });
         buttons.addView(cancel); buttons.addView(flip); buttons.addView(shutter);
         controls.addView(buttons);
         root.addView(controls, new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
         setContentView(root);
-        refresh();
-        if (reviewing) showImage();
-        if (!reviewing && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
-            requestPermissions(new String[]{Manifest.permission.CAMERA},1);
+        renderPhoto(photo.snapshot());
+        photo.attach(this::renderPhoto);
     }
 
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants) {
@@ -98,20 +100,64 @@ public final class CaptureActivity extends Activity implements TextureView.Surfa
     }
     @Override protected void onResume() { super.onResume(); active=true; open(); }
     @Override protected void onPause() { active=false; close(); super.onPause(); }
-    @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); out.putBoolean("review",reviewing); }
-    @Override protected void onDestroy() { if (isFinishing() && !confirmed && output != null) output.delete(); super.onDestroy(); }
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (photo == null) return;
+        CapturePhoto.Snapshot<Bitmap> snapshot = photo.snapshot();
+        if (snapshot.file != null) out.putString("photo", snapshot.file.getName());
+    }
+    @Override public Object onRetainNonConfigurationInstance() { return photo; }
+    @Override public void onBackPressed() { if (!confirming()) super.onBackPressed(); }
+    private boolean confirming() { return photo != null && photo.snapshot().state == CapturePhoto.State.CONFIRMING; }
+    @Override protected void onDestroy() {
+        destroyed = true;
+        close();
+        if (photo != null) {
+            photo.attach(null);
+            if (!isChangingConfigurations()) photo.close();
+        }
+        super.onDestroy();
+    }
     @Override public void onSurfaceTextureAvailable(SurfaceTexture tex,int w,int h) { open(); }
     @Override public void onSurfaceTextureSizeChanged(SurfaceTexture tex,int w,int h) { transform(); }
     @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture tex) { close(); return true; }
     @Override public void onSurfaceTextureUpdated(SurfaceTexture tex) { }
 
+    private void renderPhoto(CapturePhoto.Snapshot<Bitmap> snapshot) {
+        if (destroyed || isFinishing()) return;
+        photoState = snapshot.state;
+        reviewing = photoState != CapturePhoto.State.EMPTY;
+        if (reviewing) close();
+        review.setImageBitmap(snapshot.preview);
+        refresh();
+        if (photoState == CapturePhoto.State.CONFIRMED) {
+            setResult(RESULT_OK);
+            finish();
+        } else if (snapshot.error) {
+            status.setText(photoState == CapturePhoto.State.READY ? "无法确认照片，可重试" : "无法处理照片，请重拍");
+        } else if (!reviewing) {
+            if (!permissionAsked && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                permissionAsked = true;
+                requestPermissions(new String[]{Manifest.permission.CAMERA},1);
+            } else open();
+        }
+    }
+
     private void refresh() {
+        boolean ready = photoState == CapturePhoto.State.READY;
         review.setVisibility(reviewing ? View.VISIBLE : View.GONE);
         shutter.setText(reviewing ? "使用照片" : "拍照");
         flip.setText(reviewing ? "重拍" : "切换镜头");
-        shutter.setEnabled(reviewing || session != null && !taking);
-        flip.setEnabled(reviewing || session != null && !taking);
-        status.setText(reviewing ? "确认后保存到 iOS 照片" : "");
+        shutter.setEnabled(ready || !reviewing && session != null && !taking);
+        flip.setEnabled(ready || photoState == CapturePhoto.State.ERROR || !reviewing && session != null && !taking);
+        switch (photoState) {
+            case LOADING: status.setText("正在读取照片…"); break;
+            case SAVING: status.setText("正在处理照片…"); break;
+            case CONFIRMING: status.setText("正在保存到 iOS 照片…"); break;
+            case READY: status.setText("确认后保存到 iOS 照片"); break;
+            case ERROR: status.setText("无法处理照片，请重拍"); break;
+            default: status.setText(""); break;
+        }
     }
 
     private static Size size(Size[] sizes,int maxPixels) {
@@ -124,7 +170,7 @@ public final class CaptureActivity extends Activity implements TextureView.Surfa
     }
 
     private void open() {
-        if (!active || reviewing || opening || device != null || !preview.isAvailable() ||
+        if (destroyed || photo == null || preview == null || !active || reviewing || opening || device != null || !preview.isAvailable() ||
                 checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED) return;
         final int attempt=++generation;
         try {
@@ -212,27 +258,61 @@ public final class CaptureActivity extends Activity implements TextureView.Surfa
     }
 
     private void receive(ImageReader reader,int attempt) {
-        if (attempt!=generation) return;
-        try (Image image=reader.acquireNextImage()) {
-            if (image==null) return;
-            ByteBuffer bytes=image.getPlanes()[0].getBuffer();
-            try (FileOutputStream out=new FileOutputStream(output)) {
-                while(bytes.hasRemaining()) out.getChannel().write(bytes);
-            }
-        } catch (Exception e) { taking=false; refresh(); status.setText("无法保存照片"); return; }
-        reviewing=true; close(); refresh(); showImage();
+        if (attempt!=generation || destroyed) return;
+        Image image = null;
+        try {
+            image = reader.acquireNextImage();
+            if (image == null) return;
+            ByteBuffer bytes = image.getPlanes()[0].getBuffer();
+            Image owned = image;
+            if (photo.save(bytes, owned::close)) image = null; // worker owns the Image until written
+        } catch (RuntimeException e) {
+            taking=false; refresh(); status.setText("无法读取拍摄结果");
+        } finally {
+            if (image != null) image.close();
+        }
     }
 
-    private void showImage() {
-        BitmapFactory.Options o=new BitmapFactory.Options(); o.inSampleSize=4;
-        android.graphics.Bitmap bitmap=BitmapFactory.decodeFile(output.getPath(),o);
+    private static CapturePhoto<Bitmap> createPhoto(android.content.Context app, String id) {
+        android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+        return new CapturePhoto<>(TabletCamera.cache(app, id), new CapturePhoto.Codec<Bitmap>() {
+            @Override public Bitmap decode(File file) throws IOException { return decodePreview(file); }
+            @Override public void discard(Bitmap unused) { unused.recycle(); }
+        }, new CapturePhoto.Owner() {
+            @Override public boolean confirmed() {
+                android.content.SharedPreferences pending = app.getSharedPreferences("pad-camera", MODE_PRIVATE);
+                return id.equals(pending.getString("id", "")) && pending.getBoolean("confirmed", false);
+            }
+            @Override public boolean confirm() { return TabletCamera.confirm(app, id); }
+        }, task -> ui.post(task));
+    }
+
+    /** Worker only: preserve the original JPEG; bound the decoded preview to two megapixels. */
+    private static Bitmap decodePreview(File file) throws IOException {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(file.getPath(), options);
+        options.inSampleSize = CapturePhoto.sampleSize(options.outWidth, options.outHeight, 2_000_000);
+        options.inJustDecodeBounds = false;
+        Bitmap bitmap = BitmapFactory.decodeFile(file.getPath(), options);
+        if (bitmap == null) throw new IOException("invalid JPEG");
         try {
-            android.media.ExifInterface exif=new android.media.ExifInterface(output.getPath());
-            int value=exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,1);
-            int degrees=value==6?90:value==3?180:value==8?270:0;
-            if(bitmap!=null && degrees!=0) { Matrix m=new Matrix();m.postRotate(degrees); bitmap=android.graphics.Bitmap.createBitmap(bitmap,0,0,bitmap.getWidth(),bitmap.getHeight(),m,true); }
-        } catch (java.io.IOException ignored) { }
-        review.setImageBitmap(bitmap);
+            int degrees = 0;
+            try {
+                android.media.ExifInterface exif = new android.media.ExifInterface(file.getPath());
+                int value = exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1);
+                degrees = value == 6 ? 90 : value == 3 ? 180 : value == 8 ? 270 : 0;
+            } catch (IOException ignored) { }
+            if (degrees != 0) {
+                Matrix matrix = new Matrix(); matrix.postRotate(degrees);
+                Bitmap rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, true);
+                if (rotated != bitmap) { bitmap.recycle(); bitmap = rotated; }
+            }
+            return bitmap;
+        } catch (RuntimeException | OutOfMemoryError e) {
+            bitmap.recycle();
+            throw e;
+        }
     }
 
     private void fail(String message) { close(); refresh(); status.setText(message); flip.setEnabled(true); }
@@ -240,7 +320,11 @@ public final class CaptureActivity extends Activity implements TextureView.Surfa
         generation++; opening=false; taking=false;
         if(session!=null) { session.close(); session=null; }
         if(device!=null) { device.close(); device=null; }
-        if(photos!=null) { photos.close(); photos=null; }
+        if(photos!=null) {
+            ImageReader old = photos; photos = null;
+            old.setOnImageAvailableListener(null, null);
+            photo.releaseAfterWork(old::close);
+        }
         if(surface!=null) { surface.release(); surface=null; }
     }
 }
