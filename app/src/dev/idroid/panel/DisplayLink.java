@@ -72,6 +72,18 @@ final class DisplayLink {
         if (view != null) view.post(view::layoutByFrameSize);
     }
 
+    /** True after the current GPU surface has committed a frame. */
+    static synchronized boolean onScreen(PanelView view) {
+        return LOADED && view == owner && onScreenNative();
+    }
+
+    private static void onLayerShown() {
+        PanelView view = owner;
+        if (view != null) view.post(view::onLayerShown);
+    }
+
+    private static native boolean onScreenNative();
+
     /** How many pictures a second the layer gets at most: what it asks the screen to refresh at. */
     static synchronized void frameRate(PanelView view, float hz) {
         if (view == owner) setFrameRate(hz);

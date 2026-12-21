@@ -6,6 +6,7 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayDeque;
@@ -36,8 +37,8 @@ final class PanelLink {
     static final int USAGE_HOME = 0x40;
 
     interface Listener {
-        /** A frame: width * height RGBA pixels in `pixels` (valid until the call returns). */
-        void onFrame(int width, int height, ByteBuffer pixels);
+        /** A frame: RGBA pixels valid until return. True if the software bitmap used it. */
+        boolean onFrame(int width, int height, ByteBuffer pixels);
         void onPower(boolean on);
         /** How often iOS draws at most, a second: what this screen should refresh at. */
         void onRefreshRate(int hz);
@@ -169,8 +170,32 @@ final class PanelLink {
         notify();
     }
 
+    // Keep the staging buffer across software frames. On GPU handoff it can go:
+    // any late packets (including the first on reconnect) reuse it only until GC.
+    private volatile ByteBuffer frameBuffer;
+    private WeakReference<ByteBuffer> spare = new WeakReference<>(null);
+
+    void releaseFrameBuffer() {
+        frameBuffer = null;
+    }
+
+    private void readFrame(DataInputStream in, int width, int height) throws IOException {
+        int size = width * height * 4;
+        ByteBuffer pixels = frameBuffer;
+        if (pixels == null) pixels = spare.get();
+        if (pixels == null || pixels.capacity() != size) {
+            pixels = ByteBuffer.allocate(size);
+            spare = new WeakReference<>(pixels);
+        }
+        // Only the reader touches the bytes. Publish before the callback so a
+        // concurrent handoff can drop the cache without interrupting this read.
+        frameBuffer = pixels;
+        in.readFully(pixels.array(), 0, size);
+        pixels.rewind();
+        if (!listener.onFrame(width, height, pixels)) releaseFrameBuffer();
+    }
+
     private void readLoop() {
-        ByteBuffer pixels = null;
         byte[] header = new byte[16];
         while (running) {
             boolean notified = false;
@@ -200,11 +225,7 @@ final class PanelLink {
                     } else if (magic == SENSOR_RATE) {
                         sensors.rate(a, b);
                     } else if (magic == FRAME && a > 0 && b > 0 && a <= 8192 && b <= 8192) {
-                        int size = a * b * 4;
-                        if (pixels == null || pixels.capacity() != size) pixels = ByteBuffer.allocate(size);
-                        in.readFully(pixels.array(), 0, size);
-                        pixels.rewind();
-                        listener.onFrame(a, b, pixels);
+                        readFrame(in, a, b);
                     } else {
                         throw new IOException("unexpected message " + Integer.toHexString(magic));
                     }
@@ -212,6 +233,7 @@ final class PanelLink {
             } catch (IOException e) {
                 // Not running yet, or gone: try again.
             } finally {
+                releaseFrameBuffer();
                 sensors.off();
                 synchronized (this) {
                     socket = null;

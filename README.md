@@ -4,7 +4,13 @@
 
 **[下载 Mini 8 测试版 0.6.161](https://github.com/fengnanrui/iDroid-Pad/releases/tag/v0.6.161)** · [实机测试记录](docs/tablet/OPD2515.md) · [原生应用巡检](docs/tablet/native-apps.md)
 
-## 这次更新
+## 显示、触控与网络回移
+
+开发分支 `integrate/pad-display-touch-network` 单独回移主仓的显示画面交接、触控低延迟、DNS 与网络切换修复。保留 Mini 8 固件配置、现有数据路径、图标、启动动画和平板相机。它是专项源码更新，并非完整升级到主仓 0.11，也未替换下方的 0.6.161 下载包。
+
+[来源与测试记录](docs/tablet/display-touch-network.md) · [专项检查](https://github.com/fengnanrui/iDroid-Pad/actions/workflows/pad-panel-network.yml)
+
+## 已发布的 0.6.161
 
 - 在 iPadOS 中，从屏幕右侧上、中、下段向内划，或按安卓返回键，均可回到主屏幕。左侧手势留给应用内返回。Safari 前进请用工具栏。底部中间向上短划也可回主屏幕。OPD2515 上建议从距底边约 60–80 像素起划，贴边上滑会触发安卓主页。
 - 修复 H.264 软件解码线程启动时的崩溃，优化视频解码指令，并把视频图层保留在平板画面中。实机播放本地 720 × 1280、30 FPS 视频时，24 秒的录屏中可识别全部 720 个源帧号。在线流媒体仍需单独测试。

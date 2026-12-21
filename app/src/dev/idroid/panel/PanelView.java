@@ -29,6 +29,7 @@ import android.view.SurfaceView;
 import android.view.Window;
 import android.view.WindowManager;
 
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -100,6 +101,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private boolean surfaceReady;      // guarded by lock
     private volatile boolean panelOn = true;
     private boolean connected;
+    private ReadyRedraw readyRedraw; // guarded by lock, current connection only
     private boolean ready;             // guarded by lock; iOS said its Home Screen is up
     private long connectedAt;          // guarded by lock
     // Guarded by lock: the frames after iOS's word, how many there were then, how many were last
@@ -225,6 +227,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     protected void onDetachedFromWindow() {
         getContext().getContentResolver().unregisterContentObserver(peakRate);
         getContext().unregisterReceiver(saver);
+        ReadyRedraw pending;
+        synchronized (lock) { pending = readyRedraw; readyRedraw = null; }
+        if (pending != null) removeCallbacks(pending);
         super.onDetachedFromWindow();
     }
 
@@ -233,6 +238,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
+        if (changed && right > left && bottom > top) {
+            layoutScreen(right - left, bottom - top);
+            draw();
+        }
         if (Build.VERSION.SDK_INT >= 29) updateGestureExclusion(right - left, bottom - top);
     }
 
@@ -359,12 +368,18 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 h = height;
             }
         }
-        pixelScale = panelWidth > 0 ? w / panelWidth : 0;
+
         laidOutSize = hostSize;  // 0 where the rectangle is not made for the host's pictures
         float left = (width - w) / 2, top = (height - h) / 2;
         synchronized (lock) {
             panelRotation = rotation;
-            screen.set(left, top, left + w, top + h);
+            // Share exact pixel edges with SurfaceFlinger and touch normalization.
+            int l = Math.max(0, Math.round(left)), t = Math.max(0, Math.round(top));
+            int r = Math.min(width, Math.round(left + w)), b = Math.min(height, Math.round(top + h));
+            screen.set(l, t, r, b);
+            w = r - l;
+            h = b - t;
+            pixelScale = panelWidth > 0 ? w / panelWidth : 0;
             float bitmapWidth = sideways ? h : w, bitmapHeight = sideways ? w : h;
             bitmapBounds.set(-bitmapWidth / 2, -bitmapHeight / 2, bitmapWidth / 2, bitmapHeight / 2);
             outline.rewind();
@@ -441,8 +456,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         synchronized (lock) {
             l = Math.round(screen.left);
             t = Math.round(screen.top);
-            w = Math.round(screen.width());
-            h = Math.round(screen.height());
+            w = Math.round(screen.right) - l;
+            h = Math.round(screen.bottom) - t;
             rotation = panelRotation;
             alpha = shown(SystemClock.uptimeMillis());
         }
@@ -456,7 +471,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         synchronized (drawLock) {  // the link's thread, the main one and a boot's all draw
             float alpha;
             boolean byFrame;
+            boolean gpuShown = DisplayLink.onScreen(this);
             synchronized (lock) {
+                if (gpuShown) frame = null;
                 if (!surfaceReady) return;
                 byFrame = frame == null;  // the link's pictures, not the GPU's, are the panel here
             }
@@ -654,7 +671,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     @Override
-    public void onFrame(int width, int height, ByteBuffer pixels) {
+    public boolean onFrame(int width, int height, ByteBuffer pixels) {
+        if (DisplayLink.onScreen(this)) {
+            boolean hadFrame;
+            synchronized (lock) { hadFrame = frame != null; frame = null; ++linkFrames; }
+            if (hadFrame) draw();
+            return false;
+        }
         boolean resized = false;
         synchronized (lock) {
             if (frame == null || frame.getWidth() != width || frame.getHeight() != height) {
@@ -666,6 +689,19 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
         if (resized) layoutScreen(getWidth(), getHeight());
         draw();
+        return true;
+    }
+
+    /** Drop the old software image only after the GPU has presented its first buffer. */
+    void onLayerShown() {
+        if (!DisplayLink.onScreen(this)) return;
+        boolean hadFrame;
+        synchronized (lock) {
+            if (link != null) link.releaseFrameBuffer();
+            hadFrame = frame != null;
+            frame = null;
+        }
+        if (hadFrame) draw();
     }
 
     @Override
@@ -742,6 +778,24 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         window.setAttributes(attrs);
     }
 
+    // A disconnect can race the reader's postDelayed, or the view can detach before
+    // removeCallbacks. Don't retain the panel; check the connection again on delivery.
+    private static final class ReadyRedraw extends WeakReference<PanelView> implements Runnable {
+        ReadyRedraw(PanelView panel) { super(panel); }
+
+        @Override
+        public void run() {
+            PanelView panel = get();
+            if (panel == null) return;
+            synchronized (panel.lock) {
+                if (panel.readyRedraw != this) return;
+                panel.readyRedraw = null;
+            }
+            panel.draw();
+            panel.keepMoving();
+        }
+    }
+
     @Override
     public void onConnection(PanelLink source, boolean isConnected) {
         // Keep socket transitions ordered with MotionEvent delivery and finger-slot reuse.
@@ -749,15 +803,20 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             post(() -> onConnection(source, isConnected));
             return;
         }
+        ReadyRedraw previous, next;
         synchronized (lock) {
             if (link != source) return;
+            previous = readyRedraw;
+            next = isConnected ? new ReadyRedraw(this) : null;
+            readyRedraw = next;
             long now = SystemClock.uptimeMillis();
             boolean wasUp = up(now);
             connected = isConnected;
             connectedAt = now;
             if (wasUp) downSince = now;
         }
-        if (isConnected) postDelayed(() -> { draw(); keepMoving(); }, readyAtLatest);
+        if (previous != null) removeCallbacks(previous);
+        if (next != null) postDelayed(next, readyAtLatest);
         if (!isConnected) java.util.Arrays.fill(pointerOfFinger, -1);
         draw();
         post(this::keepMoving);
@@ -1018,9 +1077,11 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        // Deliver motion as sampled, without waiting for the next Android frame.
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(e);
         noteEdge(e);  // before the pose: the edge is this screen's, not the turned panel's
         android.graphics.Matrix back = null;
-        if (canPose()) {  // the GPU's layer lies flat, whatever the pose was when it came
+        if (watch && canPose()) {  // ordinary tablet touches need no native pose probe
             synchronized (lock) {
                 if (away) return true;
                 if (posed) back = new android.graphics.Matrix(poseBack);
