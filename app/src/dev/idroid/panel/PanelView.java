@@ -99,6 +99,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private float gpuAspect;
     private Bitmap frame;              // guarded by lock
     private boolean surfaceReady;      // guarded by lock
+    // Guarded by lock. A SurfaceView stretches its surface to the view, and across a rotation
+    // the surface can still have its previous size: the size the surface last said (0: none),
+    // the view's size the rectangle was made for, and the size of the canvas last posted.
+    private int surfaceWidth, surfaceHeight, layoutWidth, layoutHeight, postedWidth, postedHeight;
     private volatile boolean panelOn = true;
     private boolean connected;
     private ReadyRedraw readyRedraw; // guarded by lock, current connection only
@@ -305,8 +309,22 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        layoutScreen(width, height);
+        synchronized (lock) {
+            surfaceWidth = width;
+            surfaceHeight = height;
+        }
+        // The rectangle and the touches stay in the view's pixels; the layer and the canvas are
+        // fitted to the surface as it is (layerBounds, draw).
+        if (!watch && getWidth() > 0 && getHeight() > 0) layoutScreen(getWidth(), getHeight());
+        else layoutScreen(width, height);
         draw();
+        // A layer on the window's surface is cropped by the last buffer posted there. Under
+        // hardware rendering no frame draws again: one more chance to post at the new size.
+        boolean stale;
+        synchronized (lock) {
+            stale = !watch && surfaceReady && (postedWidth != width || postedHeight != height);
+        }
+        if (stale) postOnAnimation(this::draw);
     }
 
     @Override
@@ -314,6 +332,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         DisplayLink.surface(this, null);
         synchronized (lock) {
             surfaceReady = false;
+            surfaceWidth = surfaceHeight = postedWidth = postedHeight = 0;
         }
     }
 
@@ -377,6 +396,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             int l = Math.max(0, Math.round(left)), t = Math.max(0, Math.round(top));
             int r = Math.min(width, Math.round(left + w)), b = Math.min(height, Math.round(top + h));
             screen.set(l, t, r, b);
+            layoutWidth = width;
+            layoutHeight = height;
             w = r - l;
             h = b - t;
             pixelScale = panelWidth > 0 ? w / panelWidth : 0;
@@ -449,18 +470,34 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         onLayout = r;
     }
 
+    /**
+     * The panel's rectangle in the surface's own pixels, where the GPU's layer goes: the view's,
+     * once the surface has the view's size. Both edges are mapped, so the layer stays inside a
+     * surface that still has the size from before a rotation.
+     */
+    void layerBounds(Rect out) {
+        synchronized (lock) {
+            float sx = 1, sy = 1;
+            if (!watch) {
+                sx = PanelGeometry.surfaceScale(layoutWidth, surfaceWidth);
+                sy = PanelGeometry.surfaceScale(layoutHeight, surfaceHeight);
+            }
+            out.set(Math.round(screen.left * sx), Math.round(screen.top * sy),
+                    Math.round(screen.right * sx), Math.round(screen.bottom * sy));
+        }
+    }
+
     /** Where the GPU's own pictures go, when the host sends those (DisplayLink), and how much they show. */
     private void placeLayer() {
-        int l, t, w, h, rotation;
+        int rotation;
         float alpha;
+        Rect layer = new Rect();
         synchronized (lock) {
-            l = Math.round(screen.left);
-            t = Math.round(screen.top);
-            w = Math.round(screen.right) - l;
-            h = Math.round(screen.bottom) - t;
+            layerBounds(layer);
             rotation = panelRotation;
             alpha = shown(SystemClock.uptimeMillis());
         }
+        int l = layer.left, t = layer.top, w = layer.width(), h = layer.height();
         // A failure keeps the layer hidden here too: a relayout or a power update must not
         // bring it back over the reason.
         DisplayLink.alpha(this, failed ? 0 : alpha);
@@ -486,9 +523,14 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 if (!surfaceReady) return;
                 Canvas c = getHolder().lockHardwareCanvas();
                 if (c == null) return;
+                final int canvasWidth = c.getWidth(), canvasHeight = c.getHeight();
                 try {
                     c.drawColor(Color.BLACK);
                     c.save();
+                    // The rectangle is in the view's pixels; the canvas is the surface's.
+                    if (!watch && (layoutWidth != canvasWidth || layoutHeight != canvasHeight))
+                        c.scale(PanelGeometry.surfaceScale(layoutWidth, canvasWidth),
+                                PanelGeometry.surfaceScale(layoutHeight, canvasHeight));
                     boolean turned = canPose();  // under the GPU's layer the panel lies flat
                     if (posed && turned) c.concat(pose);
                     if (away && turned) c.clipRect(0, 0, 0, 0);
@@ -516,6 +558,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 } finally {
                     getHolder().unlockCanvasAndPost(c);
                 }
+                postedWidth = canvasWidth;
+                postedHeight = canvasHeight;
                 alpha = shown(SystemClock.uptimeMillis());
             }
             // A failure shows nothing of the GPU's own layer, whatever the link says it has

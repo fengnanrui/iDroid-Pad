@@ -10,6 +10,9 @@ JAR="$SDK/platforms/android-36/android.jar"
 NDK=${ANDROID_NDK:-$SDK/ndk/29.0.14206865}
 BIN="$NDK/toolchains/llvm/prebuilt/$(ls "$NDK/toolchains/llvm/prebuilt" | head -1)/bin"
 O=build/pad-panel-test
+mkdir -p "$O/geometry"
+javac --release 8 -d "$O/geometry" app/src/dev/idroid/panel/PanelGeometry.java tests/host/PanelGeometryTest.java
+java -cp "$O/geometry" dev.idroid.panel.PanelGeometryTest
 mkdir -p "$O/classes" "$O/gen" "$O/dex" "$O/lib/arm64-v8a"
 "$BT/aapt2" compile --dir app/res -o "$O/res.zip"
 "$BT/aapt2" link --debug-mode --custom-package dev.idroid.panel -o "$O/base.apk" -I "$JAR" \

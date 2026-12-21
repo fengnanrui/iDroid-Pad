@@ -2,18 +2,21 @@
 
 平板视窗是面向 ARM64 安卓平板的 iPadOS 兼容性测试项目。项目基于 [tiann/iDroid](https://github.com/tiann/iDroid)，独立维护平板显示、触控和固件适配。默认测试机型为 **iPad mini（A20 Pro，Wi-Fi，iPad19,1 / J510AP）**，固件版本为 **iPadOS 27.2.1（24B8156）**。
 
-**[下载 Mini 8 测试版 0.6.164](https://github.com/fengnanrui/iDroid-Pad/releases/tag/v0.6.164)** · [本版验证记录](docs/tablet/release-0.6.164.md) · [历史实机记录](docs/tablet/OPD2515.md) · [原生应用巡检](docs/tablet/native-apps.md)
+**[下载 Mini 8 测试版 0.6.165](https://github.com/fengnanrui/iDroid-Pad/releases/tag/v0.6.165)** · [本版验证记录](docs/tablet/release-0.6.165.md) · [历史实机记录](docs/tablet/OPD2515.md) · [原生应用巡检](docs/tablet/native-apps.md)
 
-## 显示、触控与网络回移
+## 0.6.165：旋转、网络与并发修复
 
-主分支和 0.6.164 APK 回移主仓的显示画面交接、触控低延迟、DNS 与网络切换修复，保留 Mini 8 固件配置、现有数据路径、图标、启动动画和平板相机。这是显示、触控与网络专项更新，并非完整升级到主仓 0.11。
+- 修复横竖屏切换期间 Surface 尺寸滞后导致的画面裁切和触控错位，保留 OPD2515 全屏适配。
+- IOKit 并发回复使用各线程独立缓冲，避免不同请求串用内容。
+- 相机连接替换后，新连接提前断开也会释放旧资源；迟到的清理不会关闭新连接的资源。
+- 默认 NECP 路径明确标记为公网路径；修复进程退出事件读取未初始化计数的问题。
+- 减少无超时事件轮询的时钟查询、文件复制时反复失败的克隆尝试；启动代次改变后结束旧启动监控。
 
-- 触控立即分发，画面和触控使用一致的像素边界；分屏尺寸变化后重新适配。
-- GPU 首帧完成后再移除旧软件画面，清理断连后的延迟重绘。
-- 改善默认网络、VPN、CLAT 和 DNS 信息发布，保留 Private DNS 策略，重试 DNS 服务启动。
-- 与旧版同包名、同签名，版本号提高到 364。模拟器上已验证从发布版 361 和开发版 362 覆盖安装，测试文件和设置保持不变。
+同包名、同签名，版本号为 **365**。模拟器上从 364 覆盖安装，5 个数据与设置测试文件保持不变。Mini 8 固件配置、下载和数据目录、图标、启动动画及 GPU 组件保持不变。
 
-[来源与测试记录](docs/tablet/display-touch-network.md) · [专项检查](https://github.com/fengnanrui/iDroid-Pad/actions/workflows/pad-panel-network.yml)
+继续保留 0.6.164 的立即触控分发、GPU 首帧交接、网络切换与 DNS 修复。这是选择性回移，并非合入主仓全部提交。
+
+[本版来源与验证](docs/tablet/release-0.6.165.md) · [0.6.164 回移记录](docs/tablet/display-touch-network.md) · [专项检查](https://github.com/fengnanrui/iDroid-Pad/actions/workflows/pad-panel-network.yml)
 
 ## 延续的 0.6.161 功能
 
@@ -24,7 +27,7 @@
 
 ## 安装和升级
 
-1. 下载发布页的 `PadWindow-Mini8-0.6.164-arm64.apk`，可用同页的 `SHA256SUMS.txt` 核对文件。沿用旧版 GPU 组件和设备自带的 Vulkan 驱动，此包未内置 Turnip。0.6.164 的覆盖安装与专项回归在模拟器验证，原 OPD2515 未连接，本版尚无新的实机验收。
+1. 下载发布页的 `PadWindow-Mini8-0.6.165-arm64.apk`，可用同页的 `SHA256SUMS.txt` 核对文件。沿用旧版 GPU 组件和设备自带的 Vulkan 驱动，此包未内置 Turnip。0.6.165 的覆盖安装与专项回归在模拟器验证，原 OPD2515 未连接，本版尚无新的实机验收。
 2. 已有相同签名的 `dev.idroid.mini8lab` 请直接覆盖安装，保留固件和数据。若安卓提示签名冲突，请保留原应用，卸载或清除数据会删除应用私有目录。其他测试包的数据各自独立。
 3. 首次启动可从 Apple 下载固件文件，或选取相同机型和版本的原始 IPSW。若旧环境缺少显示资源，引导页会提示补齐约 554 MB 的 ExclaveOS 组件。仓库和 APK 都不含 Apple 固件。
 
