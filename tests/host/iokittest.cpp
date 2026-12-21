@@ -7,11 +7,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -179,8 +181,9 @@ static void putCStr(std::string& o, const char* x) {
   while (o.size() & 3) o.push_back(0);
 }
 
+// `ool`: the reply's out-of-line bytes, copied as the message's send copies them: after serve.
 static int32_t ask(uint32_t id, uint32_t kobj_data, const std::string& data, std::string* payload = nullptr,
-                   mig::Kobj kind = mig::Kobj::kIoObject) {
+                   mig::Kobj kind = mig::Kobj::kIoObject, std::string* ool = nullptr) {
   mig::Request rq{};
   rq.id = id;
   rq.kobj_data = kobj_data;
@@ -189,6 +192,10 @@ static int32_t ask(uint32_t id, uint32_t kobj_data, const std::string& data, std
   mig::ReplySpec out;
   if (!iokit::serve(kind, rq, out)) return 0x7fffffff;
   if (payload) payload->assign(out.payload.begin(), out.payload.end());
+  if (ool) {
+    if (out.has_ool && out.ool && out.ool_len) ool->assign(static_cast<const char*>(out.ool), out.ool_len);
+    else ool->clear();
+  }
   return out.ret;
 }
 
@@ -289,6 +296,34 @@ int main() {
   putCStr(text, "Text");
   put32(text, 2);
   expect("get_property_bytes short buffer", ask(2812, 1, text), kIOReturnIPCError);
+
+  // Out-of-line replies from several threads: each thread's reply bytes must stay its own from
+  // the time serve() returns until the caller has copied them (as the mach message send does).
+  // The entry's properties as XML (2811) and serialized (2878) are two replies that differ.
+  {
+    const uint32_t kRoutines[] = {2811, 2878};
+    std::string want[2];
+    for (int r = 0; r < 2; ++r)
+      expect("get_properties out of line", ask(kRoutines[r], 1, "", nullptr, mig::Kobj::kIoObject, &want[r]), 0);
+    expect("ool threads: two replies that differ", !want[0].empty() && !want[1].empty() && want[0] != want[1], 1);
+    const char* env = getenv("IOKITTEST_OOL_ITERS");
+    const int iters = env ? atoi(env) : 20000;
+    std::atomic<int> bad{0};
+    std::atomic<bool> go{false};
+    std::vector<std::thread> threads;
+    for (int r = 0; r < 2; ++r) {
+      threads.emplace_back([&, r] {
+        while (!go.load()) std::this_thread::yield();
+        for (int i = 0; i < iters && bad.load() == 0; ++i) {
+          std::string ool;
+          if (ask(kRoutines[r], 1, "", nullptr, mig::Kobj::kIoObject, &ool) != 0 || ool != want[r]) ++bad;
+        }
+      });
+    }
+    go = true;
+    for (auto& t : threads) t.join();
+    expect("ool threads: every reply keeps its own bytes", bad.load(), 0);
+  }
 
   std::string rm = std::string("rm -rf ") + root;
   system(rm.c_str());
