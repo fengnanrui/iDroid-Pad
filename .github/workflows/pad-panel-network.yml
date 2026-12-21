@@ -23,4 +23,5 @@ jobs:
       - name: Android panel and network compilation
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'ndk;29.0.14206865' >/dev/null
+          export ANDROID_NDK="$ANDROID_HOME/ndk/29.0.14206865"
           scripts/test-pad-panel.sh
