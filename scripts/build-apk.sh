@@ -11,18 +11,11 @@ SDK="${ANDROID_HOME:-$HOME/dev/env/android-sdk}"
 BT="$SDK/build-tools/$(ls "$SDK/build-tools" | sort -V | tail -1)"
 JAR="$SDK/platforms/android-36/android.jar"
 O=build/apk
-# The version, from git: the name is the last tag's ("v0.3" makes 0.3), with what came after
-# it as git describe says it ("0.3-2-gabc1234", "-dirty" with uncommitted changes); the code
-# is the number of commits, which only grows. Without git (a source archive) VERSION_NAME and
-# VERSION_CODE give them.
-if [ -z "$VERSION_NAME" ]; then
-  VERSION_NAME="$(git describe --tags --match 'v[0-9]*' --dirty 2>/dev/null | sed 's/^v//')"
-  [ -n "$VERSION_NAME" ] || { VERSION_NAME=0.0-unknown; echo "build-apk.sh: no git tag: version $VERSION_NAME"; }
-fi
-if [ -z "$VERSION_CODE" ]; then
-  VERSION_CODE="$(git rev-list --count HEAD 2>/dev/null)"
-  [ -n "$VERSION_CODE" ] || { VERSION_CODE=1; echo "build-apk.sh: no git history: version code 1"; }
-fi
+# Commit counts can shrink when backporting from an integration branch. Use the
+# Pad release version in both a checkout and a source archive; allow explicit dev overrides.
+. ./app/version.conf
+VERSION_NAME="${VERSION_NAME:-$PAD_VERSION_NAME}"
+VERSION_CODE="${VERSION_CODE:-$PAD_VERSION_CODE}"
 rm -rf "$O" && mkdir -p "$O/classes" "$O/dex" "$O/gen"
 "$BT/aapt2" compile --dir app/res -o "$O/res.zip"
 "$BT/aapt2" link --debug-mode --rename-manifest-package dev.idroid.mini8lab -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \

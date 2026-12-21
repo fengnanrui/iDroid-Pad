@@ -27,6 +27,12 @@ Environment variables used by the scripts:
 
 ## Building the APK
 
+Pad's default version name and Android version code are tracked in `app/version.conf`.
+Increase the code for each release; a Git commit count can go backwards when a safe
+backport replaces an integration branch. `VERSION_NAME` and `VERSION_CODE` remain
+available as explicit development overrides. Keep the existing `build/debug.keystore`
+when building an upgrade; a newly generated key cannot update an existing installation.
+
 Build each component and pack the APK:
 
 ```sh

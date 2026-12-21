@@ -301,7 +301,7 @@ class WorkflowSelectionTest(unittest.TestCase):
         # Pad retains its older workflow; these components have a firmware-free check.
         workflow = Path(__file__).resolve().parents[2] / ".github/workflows/pad-panel-network.yml"
         text = workflow.read_text(encoding="utf-8")
-        self.assertIn("branches: [integrate/pad-display-touch-network]", text)
+        self.assertIn("branches: [main, integrate/pad-display-touch-network]", text)
         self.assertIn("unittest discover -s tests/host -p 'test_network_*.py'", text)
         self.assertIn("scripts/test-pad-panel.sh", text)
 

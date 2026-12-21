@@ -37,7 +37,7 @@
 
 `Device.java`、固件安装/下载逻辑、`Kernel.java`、图标、`BootAnimation.java` 和生产包清单与平板基础一致。
 
-原 OPD2515 平板没有连接。本次不宣称已验证真实 iPadOS 启动、Safari 在线浏览、硬件 GPU 交接画面、实际触控延迟、温度或稳定 120 FPS，也不替换发布 APK。
+原 OPD2515 平板没有连接。本次不宣称已验证真实 iPadOS 启动、Safari 在线浏览、硬件 GPU 交接画面、实际触控延迟、温度或稳定 120 FPS。专项修复随主分支的 0.6.164 APK 发布，覆盖安装的验证范围见[发布记录](release-0.6.164.md)。
 
 ## 复验
 
@@ -50,4 +50,4 @@ ANDROID_HOME=/path/to/android-sdk scripts/test-pad-panel.sh
 ANDROID_HOME=/path/to/android-sdk ANDROID_SERIAL=emulator-5554 scripts/test-pad-panel.sh --run
 ```
 
-仓库的 `Pad display and network checks` 工作流在本开发分支推送时执行上述主机回归和组件编译，不需要固件。
+仓库的 `Pad display and network checks` 工作流在主分支和本开发分支推送时执行上述主机回归和组件编译，不需要固件。

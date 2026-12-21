@@ -2,7 +2,7 @@
 name: Pad display and network checks
 on:
   push:
-    branches: [integrate/pad-display-touch-network]
+    branches: [main, integrate/pad-display-touch-network]
   workflow_dispatch:
 permissions:
   contents: read
