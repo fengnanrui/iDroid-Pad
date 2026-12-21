@@ -50,6 +50,13 @@ final class AudioLink {
     }
 
     private void run() {
+        try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
+        } catch (SecurityException | IllegalArgumentException e) {
+            try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
+            } catch (SecurityException | IllegalArgumentException ignored) { }
+        }
         byte[] header = new byte[16];
         while (running) {
             AudioTrack track = null;

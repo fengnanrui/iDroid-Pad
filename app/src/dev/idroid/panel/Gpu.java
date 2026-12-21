@@ -12,15 +12,11 @@ import android.view.Display;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Enumeration;
 import java.util.List;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 /**
  * Hardware rendering (gpu/README.md): the GPU's host, a process of this app beside iOS's.
@@ -260,14 +256,7 @@ final class Gpu {
     private static boolean listens(Process p, File log, long from, String socket)
             throws InterruptedException {
         String ready = "gpu-host: listening on " + socket + "\n";
-        for (int i = 0; i < 150; i++) {
-            // Its line first, then whether it runs: a host that ends after the line is no.
-            boolean said = says(log, from, ready);
-            if (!p.isAlive()) return false;
-            if (said) return true;
-            Thread.sleep(100);
-        }
-        return false;
+        return BootWait.await(p, 15, () -> says(log, from, ready));
     }
 
     /**
@@ -397,41 +386,9 @@ final class Gpu {
 
     /** The bundle's files (those under `from` in the package) into `to`, where they differ; false where the package has none. */
     private static boolean installBundle(Context c, String from, File to) throws IOException {
-        boolean any = false;
-        try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
-            for (Enumeration<? extends ZipEntry> all = apk.entries(); all.hasMoreElements(); ) {
-                ZipEntry e = all.nextElement();
-                if (e.isDirectory() || !e.getName().startsWith(from)) continue;
-                any = true;
-                File f = new File(to, e.getName().substring(from.length()));
-                if (!f.getCanonicalPath().startsWith(to.getCanonicalPath() + File.separator)) continue;
-                f.getParentFile().mkdirs();
-                try (InputStream in = apk.getInputStream(e)) {
-                    byte[] bytes = readAll(in);
-                    if (f.exists() && f.length() == bytes.length && java.util.Arrays.equals(bytes, readAll(f))) continue;
-                    // A new file, not the old one written over: a process that has it mapped keeps its own.
-                    File fresh = new File(f.getPath() + ".new");
-                    try (OutputStream out = new FileOutputStream(fresh)) {
-                        out.write(bytes);
-                    }
-                    if (!fresh.renameTo(f)) throw new IOException("cannot put " + f + " in place");
-                }
-            }
-        }
-        return any;
-    }
-
-    private static byte[] readAll(InputStream in) throws IOException {
-        java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
-        byte[] buf = new byte[65536];
-        for (int n; (n = in.read(buf)) > 0; ) all.write(buf, 0, n);
-        return all.toByteArray();
-    }
-
-    private static byte[] readAll(File f) throws IOException {
-        try (InputStream in = new java.io.FileInputStream(f)) {
-            return readAll(in);
-        }
+        File stamp = BundleAssets.stampFile(new File(c.getFilesDir(), "bundle-stamps"), from, to);
+        return BundleAssets.install(new File(c.getApplicationInfo().sourceDir), from, to,
+                false, GuestFiles::chmod, stamp) > 0;
     }
 
     /** Whether `log`, from byte `from` on (its first 64 KiB of that), says `what`. */

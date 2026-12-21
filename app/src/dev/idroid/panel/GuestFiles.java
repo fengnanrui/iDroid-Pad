@@ -7,15 +7,11 @@ import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Arrays;
-import java.util.Enumeration;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 /**
  * This project's own files for iOS's side that the package carries as assets and puts into
@@ -61,8 +57,8 @@ final class GuestFiles {
             registry(c, root);
             return;
         }
-        copy(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
-        copy(c, "assets/daemons/", new File(root, "usr/libexec"));
+        copyCached(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
+        copyCached(c, "assets/daemons/", new File(root, "usr/libexec"));
         daemonJobs(c, root);
         stageCamera(c, root);
         timeZone(root);
@@ -118,7 +114,7 @@ final class GuestFiles {
 
     private static void camera(Context c, File root) {
         File staging = new File(c.getFilesDir(), "camera-provider");
-        if (copy(c, "assets/camera/", staging) == 0) return;
+        if (copyCached(c, "assets/camera/", staging) == 0) return;
         try {
             org.json.JSONObject lenses = CameraLink.capabilities(c);
             File inventory = new File(c.getFilesDir(), "camera-capabilities.json");
@@ -266,33 +262,27 @@ final class GuestFiles {
      * Returns how many files the package has there (0 also when it cannot be read).
      */
     private static int copy(Context c, String prefix, File to) {
-        int files = 0;
-        try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
-            for (Enumeration<? extends ZipEntry> all = apk.entries(); all.hasMoreElements(); ) {
-                ZipEntry e = all.nextElement();
-                if (e.isDirectory() || !e.getName().startsWith(prefix)) continue;
-                files++;
-                File f = new File(to, e.getName().substring(prefix.length()));
-                if (!f.getCanonicalPath().startsWith(to.getCanonicalPath() + File.separator)) continue;
-                f.getParentFile().mkdirs();
-                byte[] bytes;
-                try (InputStream in = apk.getInputStream(e)) {
-                    bytes = readAll(in);
-                }
-                if (f.exists() && f.length() == bytes.length && Arrays.equals(bytes, readAll(f))) continue;
-                // A new file, not the old one written over: a process that has it mapped keeps its own.
-                File fresh = new File(f.getPath() + ".new");
-                try (OutputStream out = new FileOutputStream(fresh)) {
-                    out.write(bytes);
-                }
-                if (!fresh.renameTo(f)) throw new IOException("cannot put " + f + " in place");
-                f.setExecutable(true, false);
-            }
+        return copy(c, prefix, to, false);
+    }
+
+    private static int copyCached(Context c, String prefix, File to) {
+        return copy(c, prefix, to, true);
+    }
+
+    private static int copy(Context c, String prefix, File to, boolean cached) {
+        try {
+            File stamp = cached ? BundleAssets.stampFile(new File(c.getFilesDir(), "bundle-stamps"), prefix, to) : null;
+            return BundleAssets.install(new File(c.getApplicationInfo().sourceDir), prefix, to,
+                    true, GuestFiles::chmod, stamp);
         } catch (IOException e) {
             Log.w(TAG, "cannot install " + prefix, e);
             return 0;
         }
-        return files;
+    }
+
+    static void chmod(File f, int mode) throws IOException {
+        try { android.system.Os.chmod(f.getPath(), mode); }
+        catch (android.system.ErrnoException e) { throw new IOException("chmod " + f, e); }
     }
 
     private static byte[] readAll(InputStream in) throws IOException {
@@ -302,9 +292,5 @@ final class GuestFiles {
         return all.toByteArray();
     }
 
-    private static byte[] readAll(File f) throws IOException {
-        try (InputStream in = new FileInputStream(f)) {
-            return readAll(in);
-        }
-    }
+
 }

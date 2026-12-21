@@ -519,12 +519,17 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             // rectangle was made for makes it again (the first picture comes after the surface's
             // first layout; the app coming back to the front makes one too).
             if (byFrame) layoutByFrameSize();
-            synchronized (lock) {
-                if (!surfaceReady) return;
-                Canvas c = getHolder().lockHardwareCanvas();
-                if (c == null) return;
-                final int canvasWidth = c.getWidth(), canvasHeight = c.getHeight();
-                try {
+            // Buffer acquisition/submission can wait for SurfaceFlinger. Touch mapping
+            // uses lock too, so never hold it across either blocking operation.
+            Canvas c;
+            try { c = getHolder().lockHardwareCanvas(); }
+            catch (IllegalStateException | IllegalArgumentException gone) { return; }
+            if (c == null) return;
+            final int canvasWidth = c.getWidth(), canvasHeight = c.getHeight();
+            boolean posted = false;
+            try {
+                synchronized (lock) {
+                    if (!surfaceReady) return;
                     c.drawColor(Color.BLACK);
                     c.save();
                     // The rectangle is in the view's pixels; the canvas is the surface's.
@@ -555,11 +560,18 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                         if (splashStart != 0) drawSplash(c, splashTime(now), frame != null ? 1 - shown : 1);
                     }
                     c.restore();
-                } finally {
-                    getHolder().unlockCanvasAndPost(c);
                 }
-                postedWidth = canvasWidth;
-                postedHeight = canvasHeight;
+            } finally {
+                try {
+                    getHolder().unlockCanvasAndPost(c);
+                    posted = true;
+                } catch (IllegalStateException | IllegalArgumentException gone) { }
+            }
+            synchronized (lock) {
+                if (posted && surfaceReady) {
+                    postedWidth = canvasWidth;
+                    postedHeight = canvasHeight;
+                }
                 alpha = shown(SystemClock.uptimeMillis());
             }
             // A failure shows nothing of the GPU's own layer, whatever the link says it has
@@ -714,22 +726,29 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         });
     }
 
+    private boolean skipLinkFrame() {
+        if (!DisplayLink.onScreen(this)) return false;
+        boolean hadFrame;
+        synchronized (lock) { hadFrame = frame != null; frame = null; ++linkFrames; }
+        if (hadFrame) draw();
+        return true;
+    }
+
     @Override
     public boolean onFrame(int width, int height, ByteBuffer pixels) {
-        if (DisplayLink.onScreen(this)) {
-            boolean hadFrame;
-            synchronized (lock) { hadFrame = frame != null; frame = null; ++linkFrames; }
-            if (hadFrame) draw();
-            return false;
-        }
+        if (skipLinkFrame()) return false;
         boolean resized = false;
-        synchronized (lock) {
-            if (frame == null || frame.getWidth() != width || frame.getHeight() != height) {
-                frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                resized = true;
+        // Keep bitmap contents immutable until the canvas referring to them is posted.
+        synchronized (drawLock) {
+            if (skipLinkFrame()) return false;
+            synchronized (lock) {
+                if (frame == null || frame.getWidth() != width || frame.getHeight() != height) {
+                    frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                    resized = true;
+                }
+                frame.copyPixelsFromBuffer(pixels);
+                ++linkFrames;
             }
-            frame.copyPixelsFromBuffer(pixels);
-            ++linkFrames;
         }
         if (resized) layoutScreen(getWidth(), getHeight());
         draw();

@@ -9,7 +9,6 @@ import java.net.Socket;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.ArrayDeque;
 
 /**
  * The client end of ikernel's panel link (kernel/hostlink.h): frames, the panel's power
@@ -24,7 +23,6 @@ final class PanelLink {
     private static final int TOUCH = 0x43544449;  // 'IDTC'
     private static final int KEY = 0x594B4449;    // 'IDKY'
     private static final int WHEEL = 0x52434449;  // 'IDCR'
-    private static final int TIME = 0x4D544449;   // 'IDTM'
     private static final int NO_PICTURES = 0x504E4449;  // 'IDNP'
     private static final int SENSOR_RATE = 0x52534449;  // 'IDSR'
     private static final int SENSOR = 0x4E534449;       // 'IDSN'
@@ -49,12 +47,11 @@ final class PanelLink {
     private final Listener listener;
     private final android.content.Context context;
     private MotionSensors sensors;
-    private final ArrayDeque<byte[]> outgoing = new ArrayDeque<>(); // guarded by this
+    private final PanelOutbox outgoing = new PanelOutbox(); // guarded by this
     private volatile boolean running = true;
     private boolean started;
     private int port = PORT;
     private volatile Socket socket;
-    private long touchTime;  // the time the server has for the touches and samples that follow
     private volatile boolean ringer = true;  // the ring/silent switch: at ring (ringer())
     private Thread reader, writer;
 
@@ -80,6 +77,7 @@ final class PanelLink {
         MotionSensors ms;
         synchronized (this) {
             running = false;
+            outgoing.reset();
             s = socket;
             r = reader;
             w = writer;
@@ -98,25 +96,23 @@ final class PanelLink {
      * 0: now, as the server gets it.
      */
     synchronized void touch(long nanos, int finger, int phase, float x, float y) {
-        if (socket == null) return;
-        boolean stamp = nanos != touchTime;
-        ByteBuffer data = ByteBuffer.allocate(stamp ? 40 : 20).order(ByteOrder.LITTLE_ENDIAN);
-        if (stamp) data.putInt(TIME).putLong(nanos).putLong(0);
-        touchTime = nanos;
-        send(data.putInt(TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y));
+        if (!running || socket == null) return;
+        outgoing.enqueueTouch(nanos, TOUCH, finger, phase, x, y);
+        notify();
     }
 
     /** A motion sensor's sample (MotionSensors), taken at `nanos` of the monotonic clock. */
     synchronized void sensor(long nanos, int sensor, float x, float y, float z) {
-        // A stalled writer must not build a backlog of samples ahead of touches. The
-        // orientation is sent only when it changes: never left out.
-        if (sensor != MotionSensors.ORIENTATION && outgoing.size() > 8) return;
-        time(nanos);
-        send(packet(SENSOR).putInt(sensor).putFloat(x).putFloat(y).putFloat(z));
+        if (!running || socket == null) return;
+        byte[] data = packet(SENSOR).putInt(sensor).putFloat(x).putFloat(y).putFloat(z).array();
+        // Orientation is discrete input: keep it ordered with touches, never drop it.
+        if (sensor == MotionSensors.ORIENTATION) outgoing.enqueueInput(true, nanos, data);
+        else outgoing.enqueueSensor(nanos, data);
+        notify();
     }
 
     void displayRotated() {
-        listener.onDisplayRotation();
+        if (running) listener.onDisplayRotation();
     }
 
     void syncDisplayRotation() {
@@ -127,18 +123,11 @@ final class PanelLink {
 
     /** Device motion: attitude x, y, z, w, rotation rate, user acceleration (hostlink.h). */
     synchronized void deviceMotion(long nanos, float[] m) {
-        if (outgoing.size() > 8) return;
-        time(nanos);
+        if (!running || socket == null) return;
         ByteBuffer b = ByteBuffer.allocate(48).order(ByteOrder.LITTLE_ENDIAN).putInt(DEVICE_MOTION);
         for (float v : m) b.putFloat(v);
-        send(b.putInt(0));
-    }
-
-    private void time(long nanos) {
-        if (nanos != touchTime) {
-            touchTime = nanos;
-            send(packet(TIME).putLong(nanos).putLong(0));
-        }
+        outgoing.enqueueSensor(nanos, b.putInt(0).array());
+        notify();
     }
 
     void key(int usage, boolean down) {
@@ -165,8 +154,8 @@ final class PanelLink {
     }
 
     private synchronized void send(ByteBuffer packet) {
-        if (socket == null) return;
-        outgoing.addLast(packet.array());
+        if (!running || socket == null) return;
+        outgoing.enqueueInput(false, 0, packet.array());
         notify();
     }
 
@@ -191,6 +180,7 @@ final class PanelLink {
         // concurrent handoff can drop the cache without interrupting this read.
         frameBuffer = pixels;
         in.readFully(pixels.array(), 0, size);
+        if (!running) return;
         pixels.rewind();
         if (!listener.onFrame(width, height, pixels)) releaseFrameBuffer();
     }
@@ -204,8 +194,7 @@ final class PanelLink {
                 s.setTcpNoDelay(true);
                 synchronized (this) {  // a new server has no time for the touches yet
                     if (!running) break;
-                    outgoing.clear();
-                    touchTime = 0;
+                    outgoing.reset();
                     socket = s;
                 }
                 // The pictures the GPU's host shows come as its buffers (DisplayLink), not here.
@@ -217,6 +206,8 @@ final class PanelLink {
                 DataInputStream in = new DataInputStream(s.getInputStream());
                 while (running) {
                     in.readFully(header);
+                    // A read can complete after stop() retires this connection.
+                    if (!running) return;
                     ByteBuffer h = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
                     int magic = h.getInt(), a = h.getInt(), b = h.getInt();
                     if (magic == POWER) {
@@ -237,7 +228,7 @@ final class PanelLink {
                 sensors.off();
                 synchronized (this) {
                     socket = null;
-                    outgoing.clear();
+                    outgoing.reset();
                 }
                 if (notified) listener.onConnection(this, false);
             }
@@ -250,28 +241,30 @@ final class PanelLink {
     }
 
     private void writeLoop() {
+        try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
+        } catch (SecurityException | IllegalArgumentException ignored) { }
         byte[] batch = new byte[4096];
         while (running) {
+            Socket connection = null;
             try {
-                Socket connection;
-                int length = 0;
+                int length;
                 synchronized (this) {
                     while (running && outgoing.isEmpty()) wait();
                     if (!running) return;
                     connection = socket;
-                    // Android batches historical samples. Send what is already queued
-                    // as one write without waiting for more samples.
-                    for (byte[] next; (next = outgoing.peekFirst()) != null && next.length <= batch.length - length;) {
-                        outgoing.removeFirst();
-                        System.arraycopy(next, 0, batch, length, next.length);
-                        length += next.length;
-                    }
+                    if (connection == null) { outgoing.reset(); continue; }
+                    // Input precedes high-rate sensors; TIME follows actual wire order.
+                    // No waiting for a frame boundary or for more touch samples.
+                    length = outgoing.drainBatch(batch);
                 }
                 connection.getOutputStream().write(batch, 0, length);
             } catch (InterruptedException e) {
                 return;
             } catch (IOException e) {
-                // The reader notices the broken connection and reconnects.
+                // Wake a reader that has not yet noticed a failed write. Close only
+                // this batch's socket, never a connection established in the meantime.
+                if (connection != null) try { connection.close(); } catch (IOException ignored) { }
             }
         }
     }
