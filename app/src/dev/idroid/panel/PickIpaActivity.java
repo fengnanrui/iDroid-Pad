@@ -7,7 +7,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.widget.Toast;
 
-/** Launcher entry for choosing an IPA from Android storage. */
+/** Settings entry for choosing an IPA from Android storage. */
 public final class PickIpaActivity extends Activity {
     private static final int PICK_IPA = 1;
 

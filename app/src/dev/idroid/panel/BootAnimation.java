@@ -10,11 +10,11 @@ final class BootAnimation {
     void draw(Canvas c, float cx, float cy, float unit, float t) {
         int saved = c.save();
         c.translate(cx, cy); c.scale(unit, unit);
-        paint.setColor(0xff9be8db);
+        paint.setColor(0xff3ddc84);
         c.drawRoundRect(-90, -62, 90, 62, 14, 14, paint);
-        paint.setColor(0xff123e47);
+        paint.setColor(0xff000000);
         c.drawRoundRect(-81, -53, 81, 53, 7, 7, paint);
-        paint.setColor(0xff9be8db);
+        paint.setColor(0xff3ddc84);
         c.drawRoundRect(-55, 27, -55 + 110 * Math.min(Math.max(t / INTRO, 0), 1), 32, 2, 2, paint);
         c.restoreToCount(saved);
     }

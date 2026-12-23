@@ -13,7 +13,7 @@
     <string name="retry">Check again</string>
 
     <string name="welcome_title">Welcome to 平板视窗</string>
-    <string name="welcome_body">平板视窗 runs the system of an iPad mini, iPadOS, inside this app.\n\nBefore the first start the app checks this device, then downloads the iPadOS firmware from Apple\'s servers (about %1$s) and prepares it. The firmware is Apple\'s software: by downloading it you agree to use it under Apple\'s license.\n\nThis takes a while once. You can leave the app during the download.</string>
+    <string name="welcome_body">平板视窗 runs iPadOS for iPad mini inside this app.</string>
     <string name="welcome_start">Start</string>
 
     <string name="device_title">This device</string>
@@ -165,7 +165,7 @@
     <string name="about_source">Source code</string>
     <string name="about_releases">All releases</string>
     <string name="about_firmware">The iPadOS firmware is Apple\'s software, downloaded from Apple\'s servers and used under Apple\'s license; 平板视窗 contains none of it. 平板视窗 is not affiliated with Apple or Google.</string>
-    <string name="about_trademark">The name 平板视窗 and its picture are the project\'s: the license of the code grants no rights to them (TRADEMARKS.md in the source).</string>
+    <string name="about_trademark">An independent fork of iDroid. See the upstream TRADEMARKS.md for the iDroid name and artwork.</string>
     <string name="licenses_body">平板视窗 is free software: you can pass it on and change it under the GNU General Public License, version 3 or (at your option) any later version. It comes with no warranty.</string>
     <string name="licenses_gpl">GNU General Public License</string>
     <string name="licenses_notices">Notices of the parts</string>

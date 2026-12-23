@@ -3,6 +3,7 @@ package dev.idroid.panel;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
@@ -24,8 +25,7 @@ final class InstallHistory {
     private final ProgressBar progress;
     private final float scale;
     private final Dialog dialog;
-    private static final int TEXT = 0xfff5f5f7, SECONDARY = 0xffb0b0b5, ACCENT = 0xff3ddc84,
-            ERROR = 0xffff453a, WARNING = 0xffffb340;
+    private final Ui ui;
     private String last;
 
     static void show(Activity a) {
@@ -34,14 +34,15 @@ final class InstallHistory {
 
     private InstallHistory(Activity a) {
         activity = a;
+        ui = new Ui(a);
         device = Device.current(a);
         jobs = new InstallJobs(device.home(a));
         scale = a.getResources().getDisplayMetrics().density;
         rows = column();
         progress = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
-        progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-        dialog = new Dialog(a, android.R.style.Theme_Material_Dialog_NoActionBar);
+        progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ui.accent));
+        dialog = new Dialog(a, R.style.Idroid_Dialog);
     }
 
     private int dp(int n) { return Math.round(n * scale); }
@@ -65,23 +66,34 @@ final class InstallHistory {
     private void open() {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout card = column();
-        card.setPadding(dp(20), dp(17), dp(20), dp(6));
-        label(card, activity.getString(R.string.ipa_history), 19, TEXT).setGravity(Gravity.CENTER);
+        card.setPadding(dp(24), dp(22), dp(24), dp(8));
+        TextView title = label(card, activity.getString(R.string.ipa_history), 22, ui.textPrimary);
+        title.setGravity(Gravity.START);
+        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
+                android.graphics.Typeface.NORMAL));
         card.addView(progress, -1, dp(12));
         ScrollView scroll = new ScrollView(activity);
         scroll.addView(rows, -1, -2);
         card.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
-        label(card, activity.getString(R.string.ipa_note), 12, SECONDARY);
-        TextView close = label(card, activity.getString(android.R.string.ok), 16, ACCENT);
-        close.setMinHeight(dp(48));
+        label(card, activity.getString(R.string.ipa_note), 12, ui.textSecondary);
+        // M3-style right-aligned text action instead of a full-width centered label.
+        LinearLayout actions = new LinearLayout(activity);
+        actions.setGravity(Gravity.END);
+        actions.setPadding(0, dp(4), 0, dp(4));
+        TextView close = label(actions, activity.getString(android.R.string.ok), 14, ui.accent);
+        close.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+        close.setMinHeight(dp(40));
         close.setGravity(Gravity.CENTER);
+        close.setPadding(dp(14), 0, dp(14), 0);
+        android.util.TypedValue outValue = new android.util.TypedValue();
+        activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, outValue, true);
+        if (outValue.resourceId != 0) close.setBackgroundResource(outValue.resourceId);
         close.setOnClickListener(v -> dialog.dismiss());
+        card.addView(actions, -1, -2);
         dialog.setContentView(card);
         Window w = dialog.getWindow();
-        android.graphics.drawable.GradientDrawable sheet = new android.graphics.drawable.GradientDrawable();
-        sheet.setCornerRadius(dp(24));
-        sheet.setColor(0xff1c1c1e);
-        w.setBackgroundDrawable(sheet);
+        w.setBackgroundDrawable(ui.sheet(dp(28)));
+        if (Build.VERSION.SDK_INT >= 31) w.setBackgroundBlurRadius(dp(20));
         ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
         dialog.setOnDismissListener(d -> timer.shutdownNow());
         w.getDecorView().addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
@@ -114,26 +126,26 @@ final class InstallHistory {
         last = state.toString();
         rows.removeAllViews();
         boolean active = false;
-        if (all.isEmpty()) label(rows, activity.getString(R.string.ipa_none), 15, TEXT);
+        if (all.isEmpty()) label(rows, activity.getString(R.string.ipa_none), 15, ui.textPrimary);
         for (InstallJobs.Job j : all) {
             View line = new View(activity);
-            line.setBackgroundColor(0x33ffffff);
+            line.setBackgroundColor(ui.line);
             rows.addView(line, -1, 1);
             LinearLayout item = column();
             item.setPadding(0,dp(10),0,dp(10));
             rows.addView(item, -1, -2);
             boolean running = !j.finished() && !"recovery".equals(j.stage);
             active |= running;
-            int color = running ? TEXT : stageColor(j.stage);
-            TextView name = label(item, j.name, 16, TEXT);
+            int color = running ? ui.textPrimary : stageColor(j.stage);
+            TextView name = label(item, j.name, 16, ui.textPrimary);
             name.setMaxLines(2);
             name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             label(item, device.words(activity.getString(stage(j.stage))).toString(), 15, color);
             String time = j.id.substring(4,6) + "/" + j.id.substring(6,8) + "  " + j.id.substring(9,11)
                     + ":" + j.id.substring(11,13) + ":" + j.id.substring(13,15);
             if (j.bytes > 0) time += "   ·   " + activity.getString(R.string.ipa_unpacked, Setup.bytes(j.bytes));
-            label(item, time, 12, SECONDARY);
-            if (!j.detail.isEmpty()) label(item, detail(j.detail), 13, WARNING);
+            label(item, time, 12, ui.textSecondary);
+            if (!j.detail.isEmpty() && !"installed".equals(j.stage)) label(item, detail(j.detail), 13, ui.warn);
         }
         progress.setVisibility(active ? View.VISIBLE : View.INVISIBLE);
     }
@@ -141,14 +153,25 @@ final class InstallHistory {
     /** The palette's colour for a stage that is not running: done, failed, or in between. */
     private int stageColor(String stage) {
         switch (stage) {
-            case "installed": return ACCENT;
-            case "failed": case "invalid": case "unpack_failed": return ERROR;
-            default: return WARNING;
+            case "installed": return ui.ok;
+            case "failed": case "invalid": case "unpack_failed": return ui.error;
+            default: return ui.warn;
         }
     }
 
+    // Keep the daemon receipt unchanged. Unknown diagnostics stay visible verbatim.
+    static int executableProblem(String s) {
+        if (s.startsWith("Its executable is missing") || s.equals("Its executable is cut short."))
+            return R.string.ipa_bad_executable;
+        if (s.equals("It has no 64-bit ARM code.")) return R.string.ipa_no_arm64;
+        if (s.equals("It is encrypted by the App Store. Only decrypted IPA files can be installed."))
+            return R.string.ipa_store_encrypted;
+        return 0;
+    }
+
     private String detail(String s) {
-        if (s.startsWith("Its executable is missing")) return activity.getString(R.string.ipa_bad_executable);
+        int problem = executableProblem(s);
+        if (problem != 0) return activity.getString(problem);
         if (s.startsWith("Its Info.plist")) return activity.getString(R.string.ipa_bad_info);
         if (s.startsWith("The IPA file does not have one app")) return activity.getString(R.string.ipa_bad_payload);
         if (s.startsWith("LaunchServices did not")) return device.words(activity.getString(R.string.ipa_register_reason)).toString();

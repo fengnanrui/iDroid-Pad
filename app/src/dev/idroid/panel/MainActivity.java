@@ -58,6 +58,11 @@ public final class MainActivity extends Activity {
     };
 
     @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(AppLanguage.wrap(ThemePrefs.wrap(base)));
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (Setup.needed(this)) {  // a device not set up yet: the guide first
@@ -356,7 +361,13 @@ public final class MainActivity extends Activity {
         catch (IllegalStateException | IllegalArgumentException e) { android.util.Log.w("iDroid", "PiP unavailable", e); }
     }
 
+    static final String CAMERA_ENABLED = "guest_camera_enabled";
+
     private void openCameraLink() {
+        if (!getSharedPreferences("panel", MODE_PRIVATE).getBoolean(CAMERA_ENABLED, true)) {
+            if (camera != null) { camera.close(); camera = null; }
+            return;
+        }
         if (camera != null) return;
         try { camera = new CameraLink(this); }
         catch (java.io.IOException e) { android.util.Log.w("iDroidCamera", "Cannot serve camera", e); }

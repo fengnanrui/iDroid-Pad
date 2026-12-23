@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:strokeWidth="4" android:strokeColor="#FF9BE8DB" android:fillColor="#00000000" android:pathData="M32,37 L76,37 Q80,37 80,41 L80,67 Q80,71 76,71 L32,71 Q28,71 28,67 L28,41 Q28,37 32,37 Z M45,64 L63,64"/>
+    <path android:strokeWidth="4" android:strokeColor="#FF3DDC84" android:fillColor="#00000000" android:pathData="M32,37 L76,37 Q80,37 80,41 L80,67 Q80,71 76,71 L32,71 Q28,71 28,67 L28,41 Q28,37 32,37 Z M45,64 L63,64"/>
 </vector>

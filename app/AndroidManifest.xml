@@ -42,31 +42,21 @@
         </activity>
         <activity android:name=".CaptureActivity" android:screenOrientation="fullUser" android:exported="false"
             android:theme="@android:style/Theme.Material.NoActionBar" />
-        <activity
-            android:name=".PickIpaActivity"
-            android:exported="true"
-            android:label="@string/pick_ipa"
-            android:theme="@android:style/Theme.Material.NoActionBar"
-            android:taskAffinity="dev.idroid.mini8lab.install"
-            android:excludeFromRecents="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+        <activity android:name=".PickIpaActivity" android:exported="false"
+            android:theme="@style/Theme.Idroid" />
         <!-- The settings, in a task of their own: opening them from the launcher's shortcut
              (which clears the task it starts in) leaves iOS's task as it is. -->
         <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:label="@string/settings_title"
-            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:theme="@style/Theme.Idroid"
             android:taskAffinity="dev.idroid.mini8lab.settings"
             android:screenOrientation="fullUser" />
         <activity
             android:name=".SetupActivity"
             android:exported="false"
-            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:theme="@style/Theme.Idroid"
             android:screenOrientation="fullUser" />
         <!-- The logs' archives, to the app they are shared with (LogShare). -->
         <provider

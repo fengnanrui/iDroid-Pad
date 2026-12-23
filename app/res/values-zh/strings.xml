@@ -11,7 +11,7 @@
     <string name="retry">重新检测</string>
 
     <string name="welcome_title">欢迎使用 平板视窗</string>
-    <string name="welcome_body">平板视窗 在这个 App 里运行 iPad 的系统 iPadOS。\n\n第一次启动前，App 会检查这台设备，然后从 Apple 的服务器下载 iPadOS 固件（约 %1$s）并做准备。固件是 Apple 的软件，下载即表示你同意按 Apple 的许可协议使用它。\n\n这些只需要做一次，比较花时间。下载期间可以离开 App。</string>
+    <string name="welcome_body">平板视窗在这个 App 里运行 iPad mini 的系统 iPadOS。</string>
     <string name="welcome_start">开始</string>
 
     <string name="device_title">设备检查</string>
@@ -163,7 +163,7 @@
     <string name="about_source">源代码</string>
     <string name="about_releases">所有版本</string>
     <string name="about_firmware">iPadOS 固件是 Apple 的软件，从 Apple 的服务器下载，按 Apple 的许可协议使用；平板视窗 本身不含任何固件。平板视窗 与 Apple、Google 均无关联。</string>
-    <string name="about_trademark">平板视窗 的名称和图标属于本项目：代码的许可证不授予对它们的任何权利（见源代码中的 TRADEMARKS.md）。</string>
+    <string name="about_trademark">本应用基于 iDroid 独立维护。iDroid 名称和图标的使用规则见上游 TRADEMARKS.md。</string>
     <string name="licenses_body">平板视窗 是自由软件：你可以按 GNU 通用公共许可证第 3 版或（由你选择）任何更新的版本分发和修改它。它不提供任何担保。</string>
     <string name="licenses_gpl">GNU 通用公共许可证</string>
     <string name="licenses_notices">各组件的许可声明</string>

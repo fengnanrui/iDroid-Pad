@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="ipa_no_arm64">This app lacks ARM64 support. Select an ARM64 build.</string>
+    <string name="ipa_pick_detail">Choose a local .ipa file to install in %1$s</string>
+    <string name="ipa_store_encrypted">The App Store encrypted this app. Select an unencrypted build from the developer.</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_cat_about">About and updates</string>
+    <string name="settings_cat_apps">Apps and files</string>
+    <string name="settings_cat_display">Display and graphics</string>
+    <string name="settings_cat_support">Feedback and diagnostics</string>
+    <string name="settings_color_style">Dynamic color</string>
+    <string name="settings_color_style_detail">Use wallpaper colors (Monet) instead of default green</string>
+    <string name="settings_developer_diagnostics">Developer diagnostics</string>
+    <string name="settings_help_button">Help for %1$s</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_language_app">App language</string>
+    <string name="settings_language_note">The 平板视窗 interface uses this language.</string>
+    <string name="settings_language_system">System default</string>
+    <string name="settings_logs_help">Tap Share logs to create a ZIP file on this device and choose where to share it. The file may contain device details, file names and crash reports. Check for personal information before posting it publicly.</string>
+    <string name="settings_search_empty">No matching settings</string>
+    <string name="settings_search_hint">Search settings</string>
+    <string name="settings_theme">Theme</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_system">Follow system</string>
+    <string name="welcome_download">%1$s to download</string>
+    <string name="welcome_installed">installed</string>
+    <string name="welcome_note">The firmware is downloaded from Apple\'s servers and prepared once; you can leave the app meanwhile. It is Apple\'s software: by downloading it you agree to use it under Apple\'s license.</string>
+    <string name="settings_cat_hardware">Hardware and permissions</string>
+    <string name="settings_cat_controls">Navigation and input</string>
+    <string name="settings_camera">iPad mini camera</string>
+    <string name="settings_shutdown_all">Shut down all instances</string>
+    <string name="settings_shutdown_all_detail">Stop every running 平板视窗 system and close the app to free its memory</string>
+    <string name="settings_shutdown_all_confirm">Shut down all instances?</string>
+    <string name="settings_shutdown_all_confirm_detail">Every running 平板视窗 system stops and the app closes. Installed apps and data stay.</string>
+    <string name="settings_shutdown_all_action">Shut down</string>
+    <string name="settings_camera_detail">Connect iPadOS apps to the Android camera when you return to iPadOS. The separate tablet camera is unaffected.</string>
+</resources>

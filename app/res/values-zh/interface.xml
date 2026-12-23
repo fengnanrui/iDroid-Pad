@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="ipa_no_arm64">此应用缺少 ARM64 支持。请选择 ARM64 版本。</string>
+    <string name="ipa_pick_detail">从安卓本地选择 .ipa 文件并安装到 %1$s</string>
+    <string name="ipa_store_encrypted">此应用已由 App Store 加密。请选择开发者提供的未加密版本。</string>
+    <string name="settings_appearance">外观</string>
+    <string name="settings_cat_about">关于与更新</string>
+    <string name="settings_cat_apps">应用与文件</string>
+    <string name="settings_cat_display">显示与图形</string>
+    <string name="settings_cat_support">反馈与诊断</string>
+    <string name="settings_color_style">动态取色（Monet）</string>
+    <string name="settings_color_style_detail">关闭时使用默认绿色主题，开启后跟随壁纸取色</string>
+    <string name="settings_developer_diagnostics">开发者诊断</string>
+    <string name="settings_help_button">查看“%1$s”的说明</string>
+    <string name="settings_language">语言</string>
+    <string name="settings_language_app">应用语言</string>
+    <string name="settings_language_note">平板视窗 界面使用此语言。</string>
+    <string name="settings_language_system">跟随系统</string>
+    <string name="settings_logs_help">点按“分享日志”会在本机生成 ZIP 文件，再由你选择分享目标。文件中可能包含设备信息、文件名和崩溃报告。公开发布前请检查是否含有个人信息。</string>
+    <string name="settings_search_empty">没有匹配的设置项</string>
+    <string name="settings_search_hint">搜索设置项</string>
+    <string name="settings_theme">主题模式</string>
+    <string name="theme_dark">深色</string>
+    <string name="theme_light">浅色</string>
+    <string name="theme_system">跟随系统</string>
+    <string name="welcome_download">需下载 %1$s</string>
+    <string name="welcome_installed">已安装</string>
+    <string name="welcome_note">固件从 Apple 的服务器下载并做准备，只需一次，期间可以离开 App。固件是 Apple 的软件，下载即表示你同意按 Apple 的许可协议使用它。</string>
+    <string name="settings_cat_hardware">硬件与权限</string>
+    <string name="settings_cat_controls">导航与输入</string>
+    <string name="settings_camera">iPad mini 相机</string>
+    <string name="settings_shutdown_all">关闭所有实例</string>
+    <string name="settings_shutdown_all_detail">停止所有正在运行的 平板视窗 系统并关闭应用以释放内存</string>
+    <string name="settings_shutdown_all_confirm">关闭所有实例？</string>
+    <string name="settings_shutdown_all_confirm_detail">所有正在运行的 平板视窗 系统都将停止，应用也会关闭。已安装的应用和数据会保留。</string>
+    <string name="settings_shutdown_all_action">关闭</string>
+    <string name="settings_camera_detail">控制 iPadOS 应用访问安卓摄像头的连接。返回 iPadOS 后生效，不影响单独的平板相机。</string>
+</resources>
